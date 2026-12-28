@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Recall — your Discord history, unpacked</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="orbs" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<!-- ============================================================ landing -->
+<section id="landing" class="landing">
+  <div class="landing-inner">
+    <div class="brand brand-lg">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 9.5A4.5 4.5 0 0 1 10.5 5h11A4.5 4.5 0 0 1 26 9.5v8a4.5 4.5 0 0 1-4.5 4.5H15l-6 5v-5.2A4.5 4.5 0 0 1 6 17.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M11 16.5v-3M16 16.5v-6M21 16.5v-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>
+      <span>Recall</span>
+    </div>
+    <h1>Your Discord history, <em>unpacked.</em></h1>
+    <p class="lead">Drop in your Discord data package to explore every year, every person, every server and every late-night call. It all happens on this computer. Nothing is uploaded.</p>
+
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose your Discord data package">
+      <div class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="drop-title">Drop your <b>package.zip</b> here</div>
+      <div class="drop-sub">or the folder you extracted it to</div>
+      <div class="drop-actions">
+        <button type="button" id="pickZip" class="btn primary">Choose .zip file</button>
+        <button type="button" id="pickFolder" class="btn">Choose extracted folder</button>
+      </div>
+    </div>
+    <input type="file" id="zipInput" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+    <input type="file" id="dirInput" webkitdirectory hidden>
+    <div id="landingError" class="alert" role="alert" hidden></div>
+
+    <div class="landing-foot">
+      <button type="button" id="demoBtn" class="btn ghost">No package yet? Explore with demo data</button>
+    </div>
+
+    <details class="howto">
+      <summary>How do I get my Discord data package?</summary>
+      <ol>
+        <li>In Discord, open <b>User Settings</b>, then <b>Data &amp; Privacy</b> (called <b>Privacy &amp; Safety</b> in older versions).</li>
+        <li>Scroll to <b>Request all of my data</b>. Tick <b>Messages</b>, <b>Account</b>, <b>Servers</b> and <b>Activity</b> (Activity is what unlocks call and voice time).</li>
+        <li>Discord emails you a download link, usually within a few days. Download the <b>package.zip</b>.</li>
+        <li>Drop that zip here. No need to extract it.</li>
+      </ol>
+      <p class="muted">A package contains the messages <b>you</b> sent, not the replies you received, so every count in Recall is about your side of the conversation.</p>
+    </details>
+  </div>
+</section>
+
+<!-- ============================================================ loading -->
+<section id="loading" class="loading" hidden>
+  <div class="loading-card">
+    <div class="spinner" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h2 id="loadTitle">Unpacking your history…</h2>
+    <ul id="loadSteps" class="steps"></ul>
+    <div class="pbar"><b id="loadBar"></b></div>
+    <div id="loadDetail" class="load-detail" aria-live="polite"></div>
+    <button type="button" id="skipActivity" class="btn ghost small" hidden>Skip the activity log and open now</button>
+  </div>
+</section>
+
+<!-- ================================================================ app -->
+<div id="app" class="app" hidden>
+  <aside class="nav">
+    <a class="brand" href="#/overview">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 9.5A4.5 4.5 0 0 1 10.5 5h11A4.5 4.5 0 0 1 26 9.5v8a4.5 4.5 0 0 1-4.5 4.5H15l-6 5v-5.2A4.5 4.5 0 0 1 6 17.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M11 16.5v-3M16 16.5v-6M21 16.5v-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>
+      <span>Recall</span>
+    </a>
+    <nav id="navLinks" class="nav-links" aria-label="Sections"></nav>
+    <div class="nav-foot">
+      <div id="navUser" class="nav-user"></div>
+      <button type="button" id="reloadBtn" class="btn ghost small">Load a different package</button>
+    </div>
+  </aside>
+  <main id="main" class="main">
+    <header class="topbar">
+      <div class="topbar-row">
+        <h1 id="pageTitle"></h1>
+        <form id="quickSearch" class="quick-search" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="quickInput" type="search" placeholder="Search every message…" autocomplete="off" aria-label="Search every message">
+        </form>
+      </div>
+      <div id="scopeBar" class="scopebar" role="group" aria-label="Time range"></div>
+    </header>
+    <div id="view" class="view"></div>
+  </main>
+</div>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="vendor/chart.umd.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/source.js"></script>
+<script src="js/parser.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/views.js"></script>
+<script src="js/views2.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,580 @@
+/* Recall — screens, part 1: overview, timeline, habits, words, voice, activity. */
+(function () {
+  'use strict';
+  const DR = (window.DR = window.DR || {});
+  const U = DR.util, UI = DR.ui, ST = DR.stats, C = DR.charts;
+  const esc = U.esc;
+  const V = (DR.views = {});
+  const VH = (DR.vh = {});
+
+  /* --------------------------------------------------------------- helpers */
+  VH.channelsIn = function (S, kinds) {
+    const data = DR.data;
+    const out = [];
+    S.byChannel.forEach(function (n, id) {
+      const ch = data.chById.get(id);
+      if (ch && kinds.indexOf(ch.kind) >= 0) out.push({ ch: ch, n: n });
+    });
+    out.sort(function (a, b) { return b.n - a.n; });
+    return out;
+  };
+  VH.guildsIn = function (S) {
+    const data = DR.data;
+    const m = new Map();
+    S.byChannel.forEach(function (n, id) {
+      const ch = data.chById.get(id);
+      if (!ch || ch.kind !== 'guild') return;
+      let g = m.get(ch.guildId);
+      if (!g) { g = { g: data.guilds.get(ch.guildId), n: 0, chans: 0 }; m.set(ch.guildId, g); }
+      g.n += n;
+      g.chans++;
+    });
+    return Array.from(m.values()).filter(function (x) { return x.g; }).sort(function (a, b) { return b.n - a.n; });
+  };
+  VH.chItem = function (ch, n, total, sub) {
+    const i = UI.chInfo(ch);
+    return { label: i.title, sub: sub || i.sub, value: n, href: i.href, av: i.av, sub2: total ? U.pctStr(n, total) : '' };
+  };
+  VH.guildItem = function (x, total) {
+    return {
+      label: x.g.name, sub: U.plural(x.chans, 'channel'), value: x.n, href: '#/s/' + encodeURIComponent(x.g.id),
+      av: { name: x.g.name, key: x.g.id, sq: true }, sub2: total ? U.pctStr(x.n, total) : ''
+    };
+  };
+  VH.searchHref = function (o) {
+    const p = new URLSearchParams();
+    Object.keys(o).forEach(function (k) { if (o[k] != null && o[k] !== '') p.set(k, o[k]); });
+    return '#/search?' + p.toString();
+  };
+  VH.dayIso = function (dayNum) { return new Date(dayNum * 86400000).toISOString().slice(0, 10); };
+  VH.scopeWord = function () { return DR.state.year == null ? 'all time' : String(DR.state.year); };
+  VH.noData = function (title) {
+    const y = DR.state.year;
+    return { title: title, html: '<div class="card">' + UI.empty('🫥', y == null ? 'No messages found' : 'Nothing from ' + y, y == null ? 'This package does not contain any messages.' : 'You did not send any messages that year. Pick another year above.') + '</div>' };
+  };
+  /** monthly series for the current scope: 12 bars for a year, full history otherwise */
+  VH.series = function (byMonth, year) {
+    if (year != null) {
+      const s = ST.monthSeries(byMonth, year * 12, year * 12 + 11);
+      s.short = U.MONTHS.slice();
+      return s;
+    }
+    return ST.monthSeries(byMonth);
+  };
+  VH.drawSeries = function (el, s, year, opts) {
+    if (!el) return;
+    opts = opts || {};
+    opts.titles = s.months.map(function (m) { return U.monthStr(m, true); });
+    if (year != null) C.bars(el, s.short, s.values, opts);
+    else if (s.values.length <= 2) C.bars(el, s.labels, s.values, opts);
+    else C.line(el, s.labels, s.values, opts);
+  };
+  function persona(d) {
+    const h = d.hours;
+    const blocks = [
+      ['Night owl', 'Most of your messages land between midnight and 5am.', 0, 5, '🦉'],
+      ['Early bird', 'You are at your chattiest before 11am.', 5, 11, '🐦'],
+      ['Daytime regular', 'Late morning to late afternoon is your prime time.', 11, 17, '☀️'],
+      ['Evening regular', 'Your conversations peak after dinner.', 17, 21, '🌆'],
+      ['Late-night chatter', 'You come alive between 9pm and midnight.', 21, 24, '🌙']
+    ];
+    let best = null;
+    blocks.forEach(function (b) {
+      let s = 0;
+      for (let i = b[2]; i < b[3]; i++) s += h[i];
+      const rate = s / (b[3] - b[2]);
+      if (!best || rate > best.rate) best = { name: b[0], text: b[1], emoji: b[4], rate: rate };
+    });
+    return best;
+  }
+  VH.persona = persona;
+
+  /* ================================================================ overview */
+  V.overview = function () {
+    const data = DR.data, year = DR.state.year;
+    const S = ST.scope(data, year);
+    if (!S.n) return VH.noData('Overview');
+    const d = ST.derive(S);
+    const v = ST.voice(data, year);
+    const people = VH.channelsIn(S, ['dm']);
+    const groups = VH.channelsIn(S, ['group']);
+    const guilds = VH.guildsIn(S);
+    const dmTotal = S.byKind.dm + S.byKind.group;
+    const topWord = ST.top(S, 'wordsMap', 1)[0];
+    const topEmoji = ST.top(S, 'emojis', 1)[0];
+    const novels = S.words / 90000;
+    const u = data.user;
+
+    let heroSub;
+    if (year == null) {
+      heroSub = 'That is ' + esc(U.span(S.first, S.last)) + ' of history, from ' + esc(U.date(S.first)) + ' to ' + esc(U.date(S.last)) + '.';
+    } else {
+      const prev = data.S.years.get(year - 1);
+      if (prev && prev.n) {
+        const ch = (S.n - prev.n) / prev.n;
+        heroSub = '<span class="delta ' + (ch >= 0 ? 'up' : 'down') + '">' + Math.abs(Math.round(ch * 100)) + '%</span> ' + (ch >= 0 ? 'more' : 'fewer') + ' than in ' + (year - 1) + ' (' + U.num(prev.n) + ').';
+      } else heroSub = 'Your first year in this package.';
+    }
+
+    const spanDays = d.lastDay - d.firstDay + 1;
+    let h = '<div class="grid">';
+    h += '<section class="hero reveal c12">' +
+      '<div class="hero-top">' + UI.avatar(u.displayName, u.id || u.displayName, '', u.avatarUrl) + '<span>' + esc(u.displayName) + ' · ' + esc(year == null ? 'All time' : String(year)) + '</span></div>' +
+      '<div class="hero-num">' + UI.cu(S.n) + '</div>' +
+      '<div class="hero-cap">messages sent' + (year == null ? '' : ' in ' + year) + '</div>' +
+      '<div class="hero-sub">' + heroSub + '</div></section>';
+
+    h += UI.tile({ icon: 'type', label: 'Words typed', value: UI.cu(S.words, 'compact'), sub: novels >= 1 ? 'about ' + U.dec(novels, 1) + ' novels' : 'about ' + U.num(S.words / 300) + ' pages', href: '#/words' });
+    h += UI.tile({ icon: 'users', label: 'People messaged', value: UI.cu(people.length), sub: groups.length ? 'plus ' + U.plural(groups.length, 'group chat') : 'in direct messages', href: '#/people' });
+    h += UI.tile({ icon: 'server', label: 'Servers you talked in', value: UI.cu(guilds.length), sub: U.plural(guilds.reduce(function (a, x) { return a + x.chans; }, 0), 'channel'), href: '#/servers' });
+    h += UI.tile({ icon: 'mic', label: 'Time in voice', value: v.has ? UI.cu(v.total, 'hours') : '—', sub: v.has ? U.plural(v.count, 'session') : (data.activity ? 'no voice sessions logged' : 'needs the Activity part of the package'), href: '#/voice' });
+    h += UI.tile({ icon: 'calendar', label: 'Active days', value: UI.cu(d.activeDays), sub: U.pctStr(d.activeDays, spanDays) + ' of days in this period', href: '#/timeline' });
+    h += UI.tile({ icon: 'flame', label: 'Longest streak', value: UI.cu(d.streak.len) + ' <small class="muted" style="font-size:15px;font-weight:600">days</small>', sub: esc(U.dayStr(d.streak.start)) + ' → ' + esc(U.dayStr(d.streak.end)), href: '#/timeline' });
+    h += UI.tile({ icon: 'message', label: 'Per active day', value: UI.cu(d.perActiveDay, 'dec'), sub: 'messages on a day you were chatting' });
+    h += UI.tile({ icon: 'image', label: 'Attachments and links', value: UI.cu(S.att + S.links, 'compact'), sub: U.num(S.att) + ' files · ' + U.num(S.links) + ' links', href: '#/words' });
+
+    h += UI.card('Messages over time', '<div class="chart" id="ovChart"></div>', { cls: 'c8', sub: year == null ? 'per month' : 'per month in ' + year });
+    h += UI.card('Where your messages went',
+      UI.seg([
+        { label: 'Direct messages', value: S.byKind.dm, color: 'var(--s1)' },
+        { label: 'Group chats', value: S.byKind.group, color: 'var(--s2)' },
+        { label: 'Servers', value: S.byKind.guild, color: 'var(--s3)' }
+      ]) +
+      '<p class="muted" style="margin-top:16px">' + (S.byKind.guild > dmTotal
+        ? 'You are more of a <b style="color:var(--text)">server person</b>: ' + U.pctStr(S.byKind.guild, S.n) + ' of your messages went to servers.'
+        : 'You are more of a <b style="color:var(--text)">DM person</b>: ' + U.pctStr(dmTotal, S.n) + ' of your messages were private.') + '</p>',
+      { cls: 'c4' });
+
+    h += UI.card('Top people', UI.rank(people.concat(groups).sort(function (a, b) { return b.n - a.n; }).slice(0, 8).map(function (x) { return VH.chItem(x.ch, x.n, dmTotal); })),
+      { cls: 'c6', sub: 'by messages you sent', right: '<a class="btn ghost small" href="#/people">See all</a>' });
+    h += UI.card('Top servers', UI.rank(guilds.slice(0, 8).map(function (x) { return VH.guildItem(x, S.byKind.guild); }), { empty: 'No server messages in this period.' }),
+      { cls: 'c6', sub: 'by messages you sent', right: '<a class="btn ghost small" href="#/servers">See all</a>' });
+
+    h += '</div><div class="section-title">Highlights</div><div class="grid">';
+    if (d.busiestDay) h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages in one day', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day) }) });
+    h += UI.fact({ icon: 'clock', k: 'Peak hour', v: esc(U.hourStr(d.peakHour)) + ' – ' + esc(U.hourStr((d.peakHour + 1) % 24)), s: U.DOWS_LONG[d.peakDow] + ' is your chattiest day', href: '#/habits' });
+    if (topEmoji) h += UI.fact({ emoji: topEmoji[0], k: 'Favourite emoji', v: 'used ' + U.num(topEmoji[1]) + ' times', s: U.num(S.emojiN) + ' emoji in total', href: '#/words' });
+    if (topWord) h += UI.fact({ icon: 'type', k: 'Signature word', v: '“' + esc(topWord[0]) + '”', s: 'said ' + U.num(topWord[1]) + ' times', href: VH.searchHref({ q: topWord[0] }) });
+    h += UI.fact({ emoji: '😂', k: 'Laughs typed', v: U.num(S.laughs), s: 'lol, lmao, haha and friends' });
+    h += UI.fact({ icon: 'moon', k: 'After midnight', v: U.pctStr(Math.round(d.nightShare * S.n), S.n), s: 'of messages sent between midnight and 5am', href: '#/habits' });
+    h += '</div>';
+
+    return {
+      title: 'Overview', html: h,
+      mount: function (root) { VH.drawSeries(root.querySelector('#ovChart'), VH.series(S.byMonth, year), year, { unit: 'messages', label: 'Messages per month' }); }
+    };
+  };
+
+  /* ================================================================ timeline */
+  V.timeline = function () {
+    const data = DR.data, year = DR.state.year;
+    const S = ST.scope(data, year);
+    if (!S.n) return VH.noData('Timeline');
+    const d = ST.derive(S);
+    const years = data.years;
+    const all = data.S.all;
+    let h = '<div class="grid">';
+
+    if (year == null) {
+      h += UI.card('Messages per year', '<div class="chart" id="tlYears"></div>', { cls: 'c6', sub: 'click a bar to focus on that year' });
+      h += UI.card('Messages per month', '<div class="chart" id="tlMonths"></div>', { cls: 'c6' });
+    } else {
+      h += UI.card('Messages per month in ' + year, '<div class="chart" id="tlMonths"></div>', { cls: 'c12' });
+    }
+
+    const calYear = year != null ? year : (DR.state.calYear && data.S.years.has(DR.state.calYear) ? DR.state.calYear : years[years.length - 1]);
+    let tabs = '';
+    if (year == null && years.length > 1) {
+      tabs = '<div class="tabs" id="calTabs">' + years.map(function (y) { return '<button type="button" data-y="' + y + '"' + (y === calYear ? ' class="on"' : '') + '>' + y + '</button>'; }).join('') + '</div>';
+    }
+    h += UI.card('Every day', '<div id="calBox">' + C.calendar(calYear, all.byDay, { dayAttr: true }) + '</div>', { cls: 'c12', sub: 'click a day to read what you sent', right: tabs });
+
+    // year cards
+    h += '</div><div class="section-title">Year by year</div><div class="grid">';
+    years.slice().reverse().forEach(function (y) {
+      const ys = data.S.years.get(y);
+      const yd = ST.derive(ys);
+      const prev = data.S.years.get(y - 1);
+      const topP = VH.channelsIn(ys, ['dm', 'group'])[0];
+      const topG = VH.guildsIn(ys)[0];
+      const topE = ST.top(ys, 'emojis', 1)[0];
+      let delta = '';
+      if (prev && prev.n) {
+        const ch = (ys.n - prev.n) / prev.n;
+        delta = '<span class="delta ' + (ch >= 0 ? 'up' : 'down') + '">' + Math.abs(Math.round(ch * 100)) + '%</span>';
+      }
+      const months = [];
+      for (let m = 0; m < 12; m++) months.push(ys.byMonth.get(y * 12 + m) || 0);
+      h += '<button type="button" class="ycard reveal c3' + (y === year ? ' on' : '') + '" data-year="' + y + '">' +
+        '<div class="y">' + y + delta + '</div><div class="n">' + U.num(ys.n) + '</div><dl>' +
+        '<dt>Top person</dt><dd>' + esc(topP ? topP.ch.name : '—') + '</dd>' +
+        '<dt>Top server</dt><dd>' + esc(topG ? topG.g.name : '—') + '</dd>' +
+        '<dt>Busiest month</dt><dd>' + esc(yd.busiestMonth ? U.MONTHS_LONG[yd.busiestMonth.month % 12] : '—') + '</dd>' +
+        '<dt>Active days</dt><dd>' + U.num(yd.activeDays) + '</dd>' +
+        '<dt>Top emoji</dt><dd>' + esc(topE ? topE[0] : '—') + '</dd></dl>' + UI.spark(months) + '</button>';
+    });
+    h += '</div><div class="grid" style="margin-top:16px">';
+
+    // top 5 by year matrix
+    if (years.length > 1) {
+      let t = '<div class="tablewrap"><table class="table"><thead><tr><th>#</th>' + years.map(function (y) { return '<th>' + y + '</th>'; }).join('') + '</tr></thead><tbody>';
+      const cols = years.map(function (y) { return VH.channelsIn(data.S.years.get(y), ['dm', 'group']).slice(0, 5); });
+      for (let r = 0; r < 5; r++) {
+        t += '<tr><td class="dim">' + (r + 1) + '</td>';
+        cols.forEach(function (col) {
+          const x = col[r];
+          if (!x) { t += '<td class="dim">—</td>'; return; }
+          const i = UI.chInfo(x.ch);
+          t += '<td><a class="cellname" href="' + esc(i.href) + '" data-tip="' + esc(i.title + '\n' + U.num(x.n) + ' messages') + '">' + UI.avatar(i.av.name, i.av.key, i.av.sq ? 'sq' : '') + '<span>' + esc(i.title) + '</span></a></td>';
+        });
+        t += '</tr>';
+      }
+      t += '</tbody></table></div>';
+      h += UI.card('Your top five, year by year', t, { cls: 'c12', sub: 'people and group chats you messaged most' });
+    }
+
+    // busiest days
+    const busiest = U.top(S.byDay, 10);
+    let bt = '<table class="table"><thead><tr><th>#</th><th>Day</th><th class="r">Messages</th><th></th></tr></thead><tbody>';
+    busiest.forEach(function (x, i) {
+      bt += '<tr><td class="dim">' + (i + 1) + '</td><td>' + esc(U.dayStr(x[0], true)) + '</td><td class="r">' + U.num(x[1]) + '</td><td class="r"><a class="dim" href="' + esc(VH.searchHref({ from: VH.dayIso(x[0]), to: VH.dayIso(x[0]) })) + '">read →</a></td></tr>';
+    });
+    bt += '</tbody></table>';
+    h += UI.card('Busiest days', bt, { cls: year == null ? 'c6' : 'c12', sub: VH.scopeWord() });
+
+    if (year == null) {
+      const ms = ST.milestones(all);
+      let mt = '<table class="table"><tbody>';
+      ms.forEach(function (m) {
+        mt += '<tr><td><b>' + (m.n === 1 ? 'First message' : U.num(m.n) + 'th message') + '</b></td><td class="r muted">' + esc(U.dayStr(m.day)) + '</td></tr>';
+      });
+      mt += '</tbody></table>';
+      h += UI.card('Milestones', mt, { cls: 'c6', sub: 'when your running total crossed each mark' });
+    }
+    h += '</div>';
+
+    return {
+      title: 'Timeline', html: h,
+      mount: function (root) {
+        if (year == null) {
+          const byYear = ST.derive(all).byYear;
+          C.bars(root.querySelector('#tlYears'), years.map(String), years.map(function (y) { return byYear.get(y) || 0; }),
+            { unit: 'messages', label: 'Messages per year', onClick: function (i) { DR.setYear(years[i]); } });
+        }
+        VH.drawSeries(root.querySelector('#tlMonths'), VH.series(S.byMonth, year), year, { unit: 'messages', label: 'Messages per month' });
+        const tabsEl = root.querySelector('#calTabs');
+        if (tabsEl) tabsEl.addEventListener('click', function (e) {
+          const b = e.target.closest('button[data-y]');
+          if (!b) return;
+          DR.state.calYear = +b.getAttribute('data-y');
+          tabsEl.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+          root.querySelector('#calBox').innerHTML = C.calendar(DR.state.calYear, all.byDay, { dayAttr: true });
+        });
+        root.querySelector('#calBox').addEventListener('click', function (e) {
+          const r = e.target.closest('[data-day]');
+          if (!r) return;
+          const iso = VH.dayIso(+r.getAttribute('data-day'));
+          location.hash = VH.searchHref({ from: iso, to: iso });
+        });
+        root.querySelectorAll('.ycard').forEach(function (b) {
+          b.addEventListener('click', function () {
+            const y = +b.getAttribute('data-year');
+            DR.setYear(DR.state.year === y ? null : y);
+          });
+        });
+      }
+    };
+  };
+
+  /* ================================================================== habits */
+  V.habits = function () {
+    const data = DR.data, year = DR.state.year;
+    const S = ST.scope(data, year);
+    if (!S.n) return VH.noData('Habits');
+    const d = ST.derive(S);
+    const p = persona(d);
+    let peak = 0;
+    for (let i = 1; i < 168; i++) if (S.hourDow[i] > S.hourDow[peak]) peak = i;
+    const weekdayAvg = (S.n * (1 - d.weekendShare)) / 5;
+    const weekendAvg = (S.n * d.weekendShare) / 2;
+    const order = [1, 2, 3, 4, 5, 6, 0];
+
+    let h = '<div class="grid">';
+    h += UI.fact({ emoji: p.emoji, k: 'Your type', v: esc(p.name), s: esc(p.text), cls: 'c4' });
+    h += UI.fact({ icon: 'zap', k: 'Most typical moment', v: esc(U.DOWS_LONG[(peak / 24) | 0] + 's at ' + U.hourStr(peak % 24)), s: U.num(S.hourDow[peak]) + ' messages in that slot', cls: 'c4' });
+    h += UI.fact({ icon: 'calendar', k: 'Weekend effect', v: weekendAvg >= weekdayAvg ? U.dec((weekendAvg / (weekdayAvg || 1) - 1) * 100, 0) + '% busier on weekends' : U.dec((1 - weekendAvg / (weekdayAvg || 1)) * 100, 0) + '% quieter on weekends', s: 'comparing an average Saturday or Sunday with a weekday', cls: 'c4' });
+
+    h += UI.card('When you talk', C.hourDow(S.hourDow, { label: 'Messages by hour and weekday' }), { cls: 'c12', sub: 'every hour of the week, in your local time' });
+    h += UI.card('By hour of day', '<div class="chart short" id="hbHours"></div>', { cls: 'c6' });
+    h += UI.card('By day of week', '<div class="chart short" id="hbDows"></div>', { cls: 'c6' });
+    h += UI.card('By month of year', '<div class="chart short" id="hbMoy"></div>', { cls: 'c6', sub: year == null ? 'all years combined' : '' });
+
+    let st = '<table class="table"><tbody>' +
+      '<tr><td>Average message length</td><td class="r"><b>' + U.dec(d.avgLen, 0) + '</b> characters</td></tr>' +
+      '<tr><td>Average words per message</td><td class="r"><b>' + U.dec(d.avgWords, 1) + '</b></td></tr>' +
+      '<tr><td>Messages with a question mark</td><td class="r"><b>' + U.pctStr(S.questions, S.n) + '</b></td></tr>' +
+      '<tr><td>Messages typed in ALL CAPS</td><td class="r"><b>' + U.num(S.caps) + '</b></td></tr>' +
+      '<tr><td>Sent between midnight and 5am</td><td class="r"><b>' + U.pctStr(Math.round(d.nightShare * S.n), S.n) + '</b></td></tr>' +
+      '<tr><td>Sent on a weekend</td><td class="r"><b>' + U.pctStr(Math.round(d.weekendShare * S.n), S.n) + '</b></td></tr>' +
+      '<tr><td>Days you sent at least one message</td><td class="r"><b>' + U.num(d.activeDays) + '</b></td></tr>' +
+      '</tbody></table>';
+    h += UI.card('How you write', st, { cls: 'c6' });
+    h += '</div>';
+
+    return {
+      title: 'Habits', html: h,
+      mount: function (root) {
+        const hrs = [];
+        for (let i = 0; i < 24; i++) hrs.push(U.hourStr(i));
+        C.bars(root.querySelector('#hbHours'), hrs, d.hours, { unit: 'messages', maxTicks: 8, label: 'Messages by hour of day' });
+        C.bars(root.querySelector('#hbDows'), order.map(function (i) { return U.DOWS[i]; }), order.map(function (i) { return d.dows[i]; }), { unit: 'messages', titles: order.map(function (i) { return U.DOWS_LONG[i]; }), label: 'Messages by day of week' });
+        C.bars(root.querySelector('#hbMoy'), U.MONTHS, d.moy, { unit: 'messages', titles: U.MONTHS_LONG, label: 'Messages by month of year' });
+      }
+    };
+  };
+
+  /* =================================================================== words */
+  V.words = function () {
+    const data = DR.data, year = DR.state.year;
+    const S = ST.scope(data, year);
+    if (!S.n) return VH.noData('Words & emoji');
+    const words = ST.top(S, 'wordsMap', 70);
+    const emojis = ST.top(S, 'emojis', 36);
+    const custom = ST.top(S, 'custom', 12);
+    const domains = ST.top(S, 'domains', 12);
+    const mentions = ST.top(S, 'mentions', 10);
+    const d = ST.derive(S);
+
+    let h = '<div class="grid">';
+    h += UI.tile({ icon: 'type', label: 'Words typed', value: UI.cu(S.words, 'compact'), sub: U.num(S.chars) + ' characters' });
+    h += UI.tile({ icon: 'book', label: 'Different words', value: UI.cu(S.wordsMap.size, 'compact'), sub: 'not counting very common ones' });
+    h += UI.tile({ icon: 'smile', label: 'Emoji used', value: UI.cu(S.emojiN, 'compact'), sub: U.num(S.emojis.size + S.custom.size) + ' different ones' });
+    h += UI.tile({ icon: 'link', label: 'Links shared', value: UI.cu(S.links, 'compact'), sub: U.num(S.gifs) + ' of them GIFs' });
+
+    if (words.length) {
+      const max = words[0][1];
+      let cloud = '<div class="cloud">';
+      const shuffled = words.map(function (w, i) { return { w: w, k: (i * 37) % words.length }; }).sort(function (a, b) { return a.k - b.k; });
+      shuffled.forEach(function (x, i) {
+        const r = Math.sqrt(x.w[1] / max);
+        cloud += '<a href="' + esc(VH.searchHref({ q: x.w[0] })) + '" style="font-size:' + (13 + 34 * r).toFixed(0) + 'px;--o:' + (0.5 + 0.5 * r).toFixed(2) + ';--i:' + i + '" data-tip="' + esc('“' + x.w[0] + '”\n' + U.num(x.w[1]) + ' times') + '">' + esc(x.w[0]) + '</a>';
+      });
+      cloud += '</div>';
+      h += UI.card('Your vocabulary', cloud, { cls: 'c12', sub: 'click a word to see every time you said it' });
+      h += UI.card('Most used words', UI.rank(words.slice(0, 15).map(function (w) { return { label: w[0], value: w[1], href: VH.searchHref({ q: w[0] }) }; })), { cls: 'c6' });
+    }
+    if (emojis.length) {
+      let g = '<div class="emoji-grid">';
+      emojis.forEach(function (e) { g += '<div data-tip="' + esc(U.num(e[1]) + ' times') + '"><span>' + esc(e[0]) + '</span><small>' + U.compact(e[1]) + '</small></div>'; });
+      g += '</div>';
+      h += UI.card('Most used emoji', g, { cls: 'c6' });
+    }
+    if (custom.length) h += UI.card('Server emoji', UI.rank(custom.map(function (c) { return { label: ':' + c[0] + ':', value: c[1], color: 'var(--s4)' }; })), { cls: 'c6', sub: 'custom emoji from servers' });
+    if (domains.length) h += UI.card('Sites you link to', UI.rank(domains.map(function (c) { return { label: c[0], value: c[1], href: VH.searchHref({ q: c[0] }), color: 'var(--s3)' }; })), { cls: 'c6' });
+    if (mentions.length) {
+      h += UI.card('People you @mention', UI.rank(mentions.map(function (c) {
+        const nm = data.nameOf(c[0]);
+        return { label: nm || 'Unknown user …' + c[0].slice(-4), value: c[1], av: { name: nm || '?', key: c[0] }, color: 'var(--s7)' };
+      })), { cls: 'c6' });
+    }
+
+    let st = '<table class="table"><tbody>' +
+      '<tr><td>😂 Laughs typed (lol, lmao, haha…)</td><td class="r"><b>' + U.num(S.laughs) + '</b></td></tr>' +
+      '<tr><td>❓ Messages with a question</td><td class="r"><b>' + U.num(S.questions) + '</b></td></tr>' +
+      '<tr><td>📢 MESSAGES IN ALL CAPS</td><td class="r"><b>' + U.num(S.caps) + '</b></td></tr>' +
+      '<tr><td>📎 Files attached</td><td class="r"><b>' + U.num(S.att) + '</b></td></tr>' +
+      '<tr><td>🎞️ GIF links</td><td class="r"><b>' + U.num(S.gifs) + '</b></td></tr>' +
+      '<tr><td>@ Mentions</td><td class="r"><b>' + U.num(S.mentionN) + '</b></td></tr>' +
+      '<tr><td>✍️ Average message</td><td class="r"><b>' + U.dec(d.avgWords, 1) + '</b> words</td></tr>' +
+      '</tbody></table>';
+    h += UI.card('Counters', st, { cls: 'c6' });
+
+    if (S.longest) {
+      const L = S.longest;
+      const idx = L.ch.msgs.indexOf(L.m);
+      h += UI.card('Your longest message', '<div class="quote">' + UI.rich(L.m.c) + '</div><div class="quote-meta">' + U.num(L.m.c.length) + ' characters · ' + esc(UI.chFull(L.ch)) + ' · ' + esc(U.dateTime(L.m.t)) + ' · <a href="#/c/' + encodeURIComponent(L.ch.id) + '?at=' + idx + '">open in conversation →</a></div>', { cls: 'c12' });
+    }
+    h += '</div>';
+    return { title: 'Words & emoji', html: h };
+  };
+
+  /* =================================================================== voice */
+  V.voice = function () {
+    const data = DR.data, year = DR.state.year;
+    const v = ST.voice(data, year);
+    if (!v.has || !v.count) {
+      let why;
+      if (!data.activity) {
+        why = data.eventFiles && data.eventFiles.length
+          ? 'The activity log was skipped while loading. Load the package again and let it finish to see call and voice time.'
+          : 'Call and voice time comes from the <b>Activity</b> part of a Discord package, and this package does not include it. When you request your data from Discord, tick <b>Activity</b> as well.';
+      } else if (!data.activity.sessions.length) {
+        why = 'The activity log in this package has no voice channel joins or leaves.' + (data.activity.partial ? ' Only part of the log was read.' : '');
+      } else why = 'No calls or voice sessions were logged in ' + year + '. Pick another year above.';
+      return { title: 'Calls & voice', html: '<div class="card">' + UI.empty('🎧', 'No voice time to show', why) + '</div>' };
+    }
+    const s = VH.series(v.byMonth, year);
+    s.values = s.values.map(function (x) { return Math.round(x / 360) / 10; });
+    const chans = U.top(v.byChannel);
+    const dmCalls = [], guildCh = [];
+    chans.forEach(function (x) {
+      const first = v.sessions.find(function (z) { return z.ch === x[0]; });
+      const lb = ST.voiceLabel(data, x[0], first ? first.g : '');
+      const item = {
+        label: lb.name, sub: lb.sub + ' · ' + U.plural(v.countByChannel.get(x[0]) || 0, 'session'), value: x[1], display: U.dur(x[1]),
+        href: lb.ch ? '#/c/' + encodeURIComponent(lb.ch.id) : '', av: lb.ch ? UI.chInfo(lb.ch).av : { name: lb.name, key: x[0], sq: true }
+      };
+      if ((first && first.g) || (lb.ch && lb.ch.kind === 'guild')) { item.color = 'var(--s3)'; guildCh.push(item); } else dmCalls.push(item);
+    });
+    const guildRank = U.top(v.byGuild).map(function (x) {
+      const nm = ST.guildName(data, x[0]);
+      return { label: nm, value: x[1], display: U.dur(x[1]), href: data.guilds.has(x[0]) ? '#/s/' + encodeURIComponent(x[0]) : '', av: { name: nm, key: x[0], sq: true }, color: 'var(--s3)' };
+    });
+    const longest = v.sessions.slice().sort(function (a, b) { return b.d - a.d; }).slice(0, 10);
+    const bestDay = U.top(v.byDay, 1)[0];
+
+    let h = '<div class="grid">';
+    h += UI.tile({ icon: 'mic', label: 'Total time in voice', value: UI.cu(v.total, 'hours'), sub: 'that is ' + U.dur(v.total) });
+    h += UI.tile({ icon: 'phone', label: 'Sessions', value: UI.cu(v.count), sub: 'average ' + U.dur(v.total / v.count) + ' each' });
+    h += UI.tile({ icon: 'trophy', label: 'Longest session', value: esc(U.dur(v.longest.d)), sub: esc(U.date(v.longest.s)) + ' · ' + esc(ST.voiceLabel(data, v.longest.ch, v.longest.g).name) });
+    h += UI.tile({ icon: 'flame', label: 'Biggest day', value: bestDay ? esc(U.dur(bestDay[1])) : '—', sub: bestDay ? esc(U.dayStr(bestDay[0], true)) : '' });
+    h += UI.card('Hours in voice', '<div class="chart" id="vcChart"></div>', { cls: 'c8', sub: 'per month' });
+    h += UI.card('Calls or servers?', UI.seg([
+      { label: 'Direct and group calls', value: Math.round(v.dmTotal / 60), color: 'var(--s1)' },
+      { label: 'Server voice channels', value: Math.round(v.guildTotal / 60), color: 'var(--s3)' }
+    ]) + '<p class="muted" style="margin-top:14px">Figures are minutes. A session runs from joining a call or voice channel until leaving it.</p>', { cls: 'c4' });
+    h += UI.card('Who you call the most', UI.rank(dmCalls.slice(0, 12), { empty: 'No direct or group calls in this period.' }), { cls: 'c6', sub: 'direct and group calls' });
+    h += UI.card('Server voice', UI.rank((guildRank.length ? guildRank : guildCh).slice(0, 12), { empty: 'No server voice time in this period.' }), { cls: 'c6', sub: 'time in voice channels, by server' });
+    h += UI.card('When you are in voice', C.hourDow(v.hourDow, { label: 'Voice time by hour and weekday', fmt: function (x) { return U.dur(x) + ' in voice'; } }), { cls: 'c12', sub: 'every hour of the week, in your local time' });
+    let lt = '<table class="table"><thead><tr><th>#</th><th>With</th><th>Started</th><th class="r">Length</th></tr></thead><tbody>';
+    longest.forEach(function (x, i) {
+      const lb = ST.voiceLabel(data, x.ch, x.g);
+      lt += '<tr><td class="dim">' + (i + 1) + '</td><td>' + (lb.ch ? '<a href="#/c/' + encodeURIComponent(lb.ch.id) + '">' + esc(lb.name) + '</a>' : esc(lb.name)) + ' <span class="dim">' + esc(lb.sub) + '</span></td><td>' + esc(U.dateTime(x.s)) + '</td><td class="r"><b>' + esc(U.dur(x.d)) + '</b></td></tr>';
+    });
+    lt += '</tbody></table>';
+    h += UI.card('Longest sessions', '<div class="tablewrap">' + lt + '</div>', { cls: 'c12' });
+    h += '</div>';
+    return {
+      title: 'Calls & voice', html: h,
+      mount: function (root) {
+        VH.drawSeries(root.querySelector('#vcChart'), s, year, { unit: 'hours', fmt: function (x) { return U.dec(x, 1); }, axisFmt: function (x) { return U.dec(x, 1); }, color: C.COLORS.s3, label: 'Hours in voice per month' });
+      }
+    };
+  };
+
+  /* ================================================================ activity */
+  const EVENT_LABELS = {
+    app_opened: ['Times you opened Discord', 'zap'], notification_clicked: ['Notifications you clicked', 'activity'],
+    add_reaction: ['Reactions added', 'smile'], message_edited: ['Messages edited', 'type'],
+    start_call: ['Calls you started', 'phone'], join_call: ['Calls joined', 'phone'], join_voice_channel: ['Voice channel joins', 'mic'],
+    application_command_used: ['Slash commands used', 'hash'], slash_command_used: ['Slash commands used', 'hash'],
+    guild_joined: ['Servers joined', 'server'], search_started: ['Searches run', 'search'], channel_opened: ['Channel switches', 'message'],
+    login_successful: ['Logins', 'user'], session_start: ['Sessions started', 'zap'], message_deleted: ['Messages deleted', 'type'],
+    send_message: ['Messages sent (logged)', 'message'], friend_request_sent: ['Friend requests sent', 'users']
+  };
+  function humanEvent(t) {
+    const s = String(t).replace(/_/g, ' ');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  V.activity = function () {
+    const data = DR.data, year = DR.state.year;
+    const u = data.user, A = data.activity;
+    const friends = data.relationships.filter(function (r) { return r.type === 'friend'; });
+    const blocked = data.relationships.filter(function (r) { return r.type === 'blocked'; });
+    let h = '<div class="grid">';
+
+    // account
+    let acc = '<div class="dhead" style="margin:0 0 14px">' + UI.avatar(u.displayName, u.id || u.displayName, 'lg', u.avatarUrl) + '<div><h2>' + esc(u.displayName) + '</h2><div class="meta">' +
+      (u.username ? '<span>@' + esc(u.username) + (u.discriminator ? '#' + esc(u.discriminator) : '') + '</span>' : '') +
+      (u.createdAt ? '<span class="badge blue">On Discord since ' + esc(U.date(u.createdAt)) + '</span>' : '') + '</div></div></div>';
+    acc += '<table class="table"><tbody>';
+    if (u.createdAt) acc += '<tr><td>Account age</td><td class="r"><b>' + esc(U.span(u.createdAt, Date.now() / 1000)) + '</b></td></tr>';
+    acc += '<tr><td>Friends</td><td class="r"><b>' + U.num(friends.length) + '</b></td></tr>';
+    if (blocked.length) acc += '<tr><td>Blocked</td><td class="r"><b>' + U.num(blocked.length) + '</b></td></tr>';
+    acc += '<tr><td>Servers listed in the package</td><td class="r"><b>' + U.num(Object.keys(data.serverIndex).length) + '</b></td></tr>';
+    acc += '<tr><td>Conversations with messages</td><td class="r"><b>' + U.num(data.channels.length) + '</b></td></tr>';
+    if (data.games.count) acc += '<tr><td>Game time Discord tracked</td><td class="r"><b>' + esc(U.hoursStr(data.games.seconds)) + '</b> across ' + U.plural(data.games.count, 'game') + '</td></tr>';
+    acc += '</tbody></table>';
+    if (data.connections.length) acc += '<div class="chips" style="margin-top:14px">' + data.connections.map(function (c) { return '<span class="chip">' + esc(c.type) + (c.name ? ' <small>' + esc(c.name) + '</small>' : '') + '</span>'; }).join('') + '</div>';
+    h += UI.card('Your account', acc, { cls: 'c6' });
+
+    // payments
+    if (data.payments.length) {
+      const byCur = new Map();
+      data.payments.forEach(function (p) { U.inc(byCur, p.currency || '?', p.amount); });
+      let pt = '<p style="margin-bottom:10px">' + Array.from(byCur).map(function (x) { return '<b style="font-size:22px;letter-spacing:-.02em">' + esc(x[1].toFixed(2)) + ' ' + esc(x[0]) + '</b>'; }).join(' · ') + ' <span class="muted">across ' + U.plural(data.payments.length, 'payment') + '</span></p>';
+      pt += '<div class="tablewrap" style="max-height:260px;overflow:auto"><table class="table"><tbody>';
+      data.payments.slice().reverse().forEach(function (p) {
+        pt += '<tr><td>' + esc(p.desc) + '</td><td class="muted">' + esc(U.date(p.t)) + '</td><td class="r">' + esc(p.amount.toFixed(2)) + ' ' + esc(p.currency) + '</td></tr>';
+      });
+      pt += '</tbody></table></div>';
+      h += UI.card('Spent on Discord', pt, { cls: 'c6' });
+    } else {
+      h += UI.card('Spent on Discord', '<div class="empty"><p>No payments are listed in this package.</p></div>', { cls: 'c6' });
+    }
+    h += '</div>';
+
+    if (!A) {
+      h += '<div class="card" style="margin-top:16px">' + UI.empty('📈', 'No activity log', data.eventFiles && data.eventFiles.length
+        ? 'The activity log was skipped while loading. Load the package again and let it finish to see it.'
+        : 'This package does not include the <b>Activity</b> part. Tick <b>Activity</b> when you request your data from Discord to see app opens, reactions, devices and more.') + '</div>';
+    } else {
+      const counts = ST.events(data, year);
+      let total = 0;
+      counts.forEach(function (n) { total += n; });
+      h += '<div class="section-title">What Discord logged about you · ' + esc(VH.scopeWord()) + (A.partial ? ' · partial log' : '') + '</div><div class="grid">';
+      h += UI.tile({ icon: 'activity', label: 'Events logged', value: UI.cu(total, 'compact'), sub: U.num(counts.size) + ' kinds of event' });
+      const seen = new Set();
+      let shown = 0;
+      Object.keys(EVENT_LABELS).forEach(function (k) {
+        const lb = EVENT_LABELS[k];
+        const n = counts.get(k);
+        if (!n || seen.has(lb[0]) || shown >= 7) return;
+        seen.add(lb[0]);
+        shown++;
+        h += UI.tile({ icon: lb[1], label: lb[0], value: UI.cu(n, 'compact'), sub: 'event “' + esc(k) + '”' });
+      });
+      h += UI.card('Logged events over time', '<div class="chart" id="acChart"></div>', { cls: 'c12', sub: 'per month' });
+      const os = U.top(A.os, 8), places = U.top(A.places, 10), reacts = U.top(A.reactions, 24);
+      let osTotal = 0, plTotal = 0;
+      A.os.forEach(function (n) { osTotal += n; });
+      A.places.forEach(function (n) { plTotal += n; });
+      if (os.length) h += UI.card('Devices', UI.rank(os.map(function (x) { return { label: x[0], value: x[1], display: U.pctStr(x[1], osTotal) }; })), { cls: 'c6', sub: 'share of logged events, all time' });
+      if (places.length) h += UI.card('Places', UI.rank(places.map(function (x) { return { label: x[0], value: x[1], display: U.pctStr(x[1], plTotal), color: 'var(--s3)' }; })), { cls: 'c6', sub: 'approximate location Discord recorded, all time' });
+      if (reacts.length) {
+        let g = '<div class="emoji-grid">';
+        reacts.forEach(function (e) {
+          const isEmoji = /[^\x00-\x7F]/.test(e[0]);
+          g += '<div data-tip="' + esc((isEmoji ? e[0] : ':' + e[0] + ':') + '\n' + U.num(e[1]) + ' reactions') + '"><span' + (isEmoji ? '' : ' style="font-size:12px;line-height:34px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"') + '>' + esc(isEmoji ? e[0] : ':' + e[0] + ':') + '</span><small>' + U.compact(e[1]) + '</small></div>';
+        });
+        g += '</div>';
+        h += UI.card('Reactions you add', g, { cls: 'c12', sub: 'all time' });
+      }
+      const evs = U.top(counts, 60);
+      let et = '<div class="tablewrap" style="max-height:420px;overflow:auto"><table class="table"><thead><tr><th>Event</th><th>Raw name</th><th class="r">Count</th></tr></thead><tbody>';
+      evs.forEach(function (x) { et += '<tr><td>' + esc(humanEvent(x[0])) + '</td><td class="dim">' + esc(x[0]) + '</td><td class="r">' + U.num(x[1]) + '</td></tr>'; });
+      et += '</tbody></table></div>';
+      h += UI.card('Every kind of event', et, { cls: 'c12', sub: 'top ' + evs.length + ' of ' + counts.size });
+      h += '</div>';
+    }
+
+    // about this package
+    const w = data.meta.warnings;
+    let about = '<table class="table"><tbody>' +
+      '<tr><td>Source</td><td class="r">' + esc(data.meta.label) + ' <span class="dim">(' + esc(data.meta.kind) + ', ' + U.num(data.meta.files) + ' files)</span></td></tr>' +
+      '<tr><td>Messages read</td><td class="r">' + U.num(data.totalMessages) + '</td></tr>' +
+      (A ? '<tr><td>Activity events read</td><td class="r">' + U.num(A.lines) + (A.partial ? ' <span class="dim">(partial)</span>' : '') + '</td></tr>' : '') +
+      '<tr><td>Files that could not be read</td><td class="r">' + U.num(w.length) + '</td></tr></tbody></table>';
+    if (w.length) about += '<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Show details</summary><div class="quote" style="margin-top:8px;font-size:12.5px">' + esc(w.slice(0, 50).join('\n')) + '</div></details>';
+    h += '<div class="section-title">About this package</div><div class="grid">' + UI.card('', about, { cls: 'c12' }) + '</div>';
+
+    return {
+      title: 'Activity & account', html: h,
+      mount: function (root) {
+        const el = root.querySelector('#acChart');
+        if (el && A) VH.drawSeries(el, VH.series(A.byMonth, year), year, { unit: 'events', color: C.COLORS.s7, label: 'Logged events per month' });
+      }
+    };
+  };
+})();
