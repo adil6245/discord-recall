@@ -60,3 +60,7 @@ node tools/dev.js export <dir>          # write the demo package to disk as real
 node --experimental-websocket tools/filetest.js <chrome-or-edge.exe> <package.zip>
                                         # open index.html from disk in a headless browser and load the zip
 ```
+
+## License
+
+[MIT](LICENSE). The bundled copy of [Chart.js](https://www.chartjs.org/) in `vendor/` is also MIT licensed; its notice is at the top of that file.
