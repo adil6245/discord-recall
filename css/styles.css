@@ -155,7 +155,7 @@ body.in-app .orbs { opacity: 0.32; }
 .nav-user .who span { display: block; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .main { overflow-y: auto; min-width: 0; scroll-behavior: smooth; }
-.topbar { position: sticky; top: 0; z-index: 5; padding: 16px 28px 12px; background: linear-gradient(180deg, rgba(10, 11, 16, 0.94) 60%, rgba(10, 11, 16, 0)); backdrop-filter: blur(10px); }
+.topbar { position: sticky; top: 0; z-index: 5; padding: 16px 28px 12px; background: rgba(10, 11, 16, 0.84); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
 .topbar-row { display: flex; align-items: center; gap: 16px; max-width: 1280px; margin: 0 auto; }
 .topbar h1 { font-size: 24px; letter-spacing: -0.02em; font-weight: 700; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quick-search { position: relative; flex: 0 1 300px; }
@@ -167,7 +167,7 @@ body.in-app .orbs { opacity: 0.32; }
 .pill { appearance: none; border: 1px solid var(--line); background: transparent; color: var(--text-2); padding: 5px 13px; border-radius: 999px; font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; transition: all 0.16s; font-variant-numeric: tabular-nums; }
 .pill:hover { color: var(--text); border-color: var(--line-2); }
 .pill.on { background: var(--text); color: #0b0c11; border-color: var(--text); }
-.view { padding: 10px 28px 64px; max-width: 1336px; margin: 0 auto; }
+.view { padding: 20px 28px 64px; max-width: 1336px; margin: 0 auto; }
 
 /* ---------- layout ---------- */
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
@@ -231,8 +231,8 @@ a.tile { display: block; }
 
 /* ranked list */
 .rank { display: grid; gap: 2px; }
-.rk { display: grid; grid-template-columns: 26px auto minmax(0, 1.25fr) minmax(40px, 1fr) auto; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 10px; min-width: 0; transition: background 0.15s; }
-.rk.noav { grid-template-columns: 26px minmax(0, 1.25fr) minmax(40px, 1fr) auto; }
+.rk { display: grid; grid-template-columns: 26px auto minmax(0, 1.8fr) minmax(36px, 1fr) auto; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 10px; min-width: 0; transition: background 0.15s; }
+.rk.noav { grid-template-columns: 26px minmax(0, 1.8fr) minmax(36px, 1fr) auto; }
 a.rk:hover { background: rgba(255, 255, 255, 0.05); }
 .rk .idx { color: var(--text-3); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
 .rk .nm { min-width: 0; }
@@ -376,7 +376,8 @@ mark { background: rgba(210, 142, 5, 0.42); color: #fff; border-radius: 3px; pad
 
 /* ---------- responsive ---------- */
 @media (max-width: 1180px) {
-  .c3 { grid-column: span 6; } .c4 { grid-column: span 6; } .c5, .c7 { grid-column: span 12; } .c8 { grid-column: span 12; }
+  .c3, .c4 { grid-column: span 6; }
+  .c5, .c7, .c8, .card.c4 { grid-column: span 12; }
 }
 @media (max-width: 860px) {
   body { overflow: auto; }
@@ -390,6 +391,7 @@ mark { background: rgba(210, 142, 5, 0.42); color: #fff; border-radius: 3px; pad
   .topbar { position: static; padding: 14px 16px 8px; }
   .view { padding: 8px 16px 48px; }
   .c6 { grid-column: span 12; }
+  .tile.c6, .fact.c6 { grid-column: span 6; }
   .quick-search { flex-basis: 170px; }
   .msg { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

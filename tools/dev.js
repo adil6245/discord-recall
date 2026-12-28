@@ -15,6 +15,41 @@ for (const f of ['util', 'source', 'parser', 'stats', 'demo']) {
 const DR = global.DR;
 const U = DR.util;
 
+/** minimal Blob look-alike over a file on disk, so archives over 4 GB can be tested without loading them */
+function fdBlob(file) {
+  const fd = fs.openSync(file, 'r');
+  const size = fs.fstatSync(fd).size;
+  function make(start, end) {
+    return {
+      size: end - start, name: path.basename(file),
+      slice: function (a, b) {
+        a = Math.max(0, a || 0);
+        b = b == null ? end - start : Math.min(end - start, b);
+        return make(start + a, start + Math.max(a, b));
+      },
+      arrayBuffer: async function () {
+        const buf = Buffer.alloc(end - start);
+        fs.readSync(fd, buf, 0, end - start, start);
+        return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length);
+      },
+      stream: function () {
+        let pos = start;
+        return new ReadableStream({
+          pull: function (ctrl) {
+            if (pos >= end) { ctrl.close(); return; }
+            const n = Math.min(1 << 20, end - pos);
+            const buf = Buffer.alloc(n);
+            fs.readSync(fd, buf, 0, n, pos);
+            pos += n;
+            ctrl.enqueue(new Uint8Array(buf));
+          }
+        });
+      }
+    };
+  }
+  return make(0, size);
+}
+
 async function summarize(source) {
   const t0 = Date.now();
   const data = await DR.parsePackage(source, function () {}, {});
@@ -73,11 +108,27 @@ async function main() {
     });
     console.log('wrote', n, 'files to', out);
   } else if (cmd === 'zip') {
-    const file = process.argv[3];
-    const buf = fs.readFileSync(file);
-    const blob = new Blob([buf]);
-    blob.name = path.basename(file);
-    await summarize(await DR.source.fromZip(blob));
+    await summarize(await DR.source.fromZip(fdBlob(process.argv[3])));
+  } else if (cmd === 'folder') {
+    // same shape as the FileList a folder picker gives the app
+    const root = path.resolve(process.argv[3]);
+    const files = [];
+    (function walk(dir) {
+      for (const name of fs.readdirSync(dir)) {
+        const full = path.join(dir, name);
+        const st = fs.statSync(full);
+        if (st.isDirectory()) walk(full);
+        else {
+          const b = fdBlob(full);
+          files.push({
+            name: name, size: st.size, webkitRelativePath: path.basename(root) + '/' + path.relative(root, full).split(path.sep).join('/'),
+            text: async function () { return Buffer.from(await b.arrayBuffer()).toString('utf8'); },
+            stream: function () { return b.stream(); }
+          });
+        }
+      }
+    })(root);
+    await summarize(DR.source.fromFileList(files));
   } else {
     throw new Error('unknown command ' + cmd);
   }
