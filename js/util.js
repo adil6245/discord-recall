@@ -133,6 +133,16 @@
 
   /* ---------- collections ---------- */
   U.inc = function (map, k, by) { map.set(k, (map.get(k) || 0) + (by == null ? 1 : by)); };
+  /**
+   * A private copy of a string. Substrings and regex captures share memory with the text they were cut
+   * from, so keeping one alive keeps the whole source chunk alive. Copy before storing long-term.
+   */
+  U.own = function (s) { return (' ' + s).slice(1); };
+  /** like inc, for keys cut out of a larger text: the key is copied the first time it is stored */
+  U.incOwn = function (map, k) {
+    const v = map.get(k);
+    if (v === undefined) map.set(U.own(k), 1); else map.set(k, v + 1);
+  };
   U.top = function (map, n) {
     const arr = Array.from(map);
     arr.sort(function (a, b) { return b[1] - a[1]; });

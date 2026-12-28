@@ -63,13 +63,39 @@ async function main() {
   const node = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#zipInput' });
   await send('DOM.setFileInputFiles', { nodeId: node.nodeId, files: [zip] });
   let loaded = false;
-  for (let i = 0; i < 600; i++) { await sleep(100); if (await evalJs('!!(window.DR && DR.data) && !document.getElementById("app").hidden')) { loaded = true; break; } if (await evalJs('!document.getElementById("landingError").hidden')) break; }
+  const tLoad = Date.now();
+  for (let i = 0; i < 6000; i++) { await sleep(100); if (await evalJs('!!(window.DR && DR.data) && !document.getElementById("app").hidden')) { loaded = true; break; } if (await evalJs('!document.getElementById("landingError").hidden')) break; }
   if (!loaded) { console.log('LOAD FAILED:', await evalJs('document.getElementById("landingError").textContent')); }
   else {
-    console.log('loaded    :', await evalJs('(function(){ var d = DR.data, v = DR.stats.voice(d, null); return JSON.stringify({ source: d.meta.kind + " " + d.meta.label, files: d.meta.files, messages: d.totalMessages, conversations: d.channels.length, servers: d.guilds.size, user: d.user.displayName, avatar: !!d.user.avatarUrl, events: d.activity && d.activity.lines, voiceSessions: v.count, voiceHours: Math.round(v.total / 3600), warnings: d.meta.warnings.length, hash: location.hash }); })()'));
-    // visit every screen
-    const sweep = await evalJs('(async function(){ var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }; var d = DR.data; var routes = ["#/overview","#/timeline","#/habits","#/people","#/servers","#/words","#/voice","#/activity","#/search?q=pizza","#/c/" + d.channels[0].id, "#/s/" + encodeURIComponent(Array.from(d.guilds.keys())[0])]; var out = []; for (var y of [null, d.years[1]]) { DR.setYear(y); for (var r of routes) { location.hash = r; await wait(350); var v = document.getElementById("view"); out.push((y || "all") + " " + r.slice(0, 22) + " -> " + document.getElementById("pageTitle").textContent + " [" + v.querySelectorAll(".card,.tile,.fact").length + " blocks, " + v.querySelectorAll("canvas").length + " charts]" + (/undefined|NaN|\\[object/.test(v.innerText) ? " BAD TEXT" : "") + (document.getElementById("toast").hidden ? "" : " TOAST:" + document.getElementById("toast").textContent)); } } DR.setYear(null); location.hash = "#/overview"; await wait(1500); return out.join("\\n"); })()');
-    console.log(sweep);
+    // Summary and sweep print counts only: no names, no message text.
+    console.log('loaded    :', 'in ' + ((Date.now() - tLoad) / 1000).toFixed(1) + ' s', await evalJs('(function(){ var d = DR.data, v = DR.stats.voice(d, null); return JSON.stringify({ source: d.meta.kind, files: d.meta.files, messages: d.totalMessages, conversations: d.channels.length, servers: d.guilds.size, hasUser: !!d.user.id, avatar: !!d.user.avatarUrl, years: d.years.length, events: d.activity && d.activity.lines, partial: d.activity && d.activity.partial, voiceSessions: v.count, voiceHours: Math.round(v.total / 3600), warnings: d.meta.warnings.length, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, hash: location.hash }); })()'));
+    const all = process.env.SWEEP === 'all';
+    const sweep = await evalJs('(async function(){' +
+      'var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };' +
+      'var d = DR.data, view = document.getElementById("view"), title = document.getElementById("pageTitle"), toast = document.getElementById("toast");' +
+      // only figures and headings are checked for broken values: message text may legitimately contain such words
+      'function bad(){ var t = Array.from(view.querySelectorAll(".tile,.fact,.card-h,.hero,.rk .val,td.r")).map(function(e){ return e.innerText; }).join(" "); return /undefined|NaN|\\[object|Infinity/.test(t); }' +
+      'var fixed = ["#/overview","#/timeline","#/habits","#/people","#/servers","#/words","#/voice","#/activity","#/search","#/search?q=the","#/search?link=1","#/search?file=1&where=dm"];' +
+      'var convs = d.channels.map(function(c){ return "#/c/" + encodeURIComponent(c.id); });' +
+      'var servers = Array.from(d.guilds.keys()).map(function(g){ return "#/s/" + encodeURIComponent(g); });' +
+      'var ALL = ' + (all ? 'true' : 'false') + ';' +
+      'if (!ALL) { convs = convs.slice(0, 3); servers = servers.slice(0, 2); }' +
+      'var out = { screens: 0, conversations: 0, servers: 0, problems: [], slowestMs: 0 };' +
+      'var scopes = ALL ? [null] : [null, d.years[Math.floor(d.years.length / 2)]];' +
+      'for (var si = 0; si < scopes.length; si++) { DR.setYear(scopes[si]); await wait(60);' +
+      '  var groups = [["screens", fixed], ["conversations", convs], ["servers", servers]];' +
+      '  for (var gi = 0; gi < groups.length; gi++) { var kind = groups[gi][0], list = groups[gi][1];' +
+      '    for (var i = 0; i < list.length; i++) { var t0 = performance.now(); view.setAttribute("data-stale", "1"); location.hash = list[i];' +
+      '      for (var k = 0; k < 400; k++) { await wait(15); if (!view.hasAttribute("data-stale") && !view.querySelector(".skeleton")) break; }' +
+      '      await wait(kind === "screens" ? 250 : 20); var ms = performance.now() - t0; if (ms > out.slowestMs) out.slowestMs = Math.round(ms);' +
+      '      out[kind]++; var tag = kind + " #" + i + (scopes[si] ? " (" + scopes[si] + ")" : "");' +
+      '      if (title.textContent === "Something went wrong" || title.textContent === "Not found") out.problems.push(tag + ": " + title.textContent + " " + view.innerText.slice(0, 120));' +
+      '      else if (bad()) out.problems.push(tag + ": broken value in figures");' +
+      '      if (!toast.hidden && !/could not be read/.test(toast.textContent)) out.problems.push(tag + ": toast " + toast.textContent);' +
+      '      if (!view.querySelector(".card,.tile")) out.problems.push(tag + ": empty screen");' +
+      '    } } }' +
+      'DR.setYear(null); location.hash = "#/overview"; await wait(800); return JSON.stringify(out); })()');
+    console.log('sweep     :', sweep);
     if (shot) {
       const png = await send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(shot, Buffer.from(png.data, 'base64'));

@@ -521,7 +521,10 @@
       { label: 'Server voice channels', value: v.guildTotal, color: 'var(--s3)' }
     ], U.dur) + '<p class="muted" style="margin-top:14px">A session runs from joining a call or voice channel until leaving it. Sessions without a matching join and leave in the log are not counted.</p>', { cls: 'c4' });
     h += UI.card('Who you call the most', UI.rank(dmCalls.slice(0, 12), { empty: 'No direct or group calls in this period.' }), { cls: 'c6', sub: 'direct and group calls' });
-    h += UI.card('Server voice', UI.rank((guildRank.length ? guildRank : guildCh).slice(0, 12), { empty: 'No server voice time in this period.' }), { cls: 'c6', sub: 'time in voice channels, by server' });
+    const unnamed = guildRank.filter(function (x) { return /^Server …/.test(x.label); }).length;
+    h += UI.card('Server voice', UI.rank((guildRank.length ? guildRank : guildCh).slice(0, 12), { empty: 'No server voice time in this period.' }) +
+      (unnamed ? '<p class="muted" style="margin-top:12px;font-size:12.5px">' + U.plural(unnamed, 'server') + ' can only be shown by ID: the activity log does not carry server names, and this package does not name them elsewhere. Ticking <b>Servers</b> when you request your data adds the names of servers you are still in.</p>' : ''),
+      { cls: 'c6', sub: 'time in voice channels, by server' });
     h += UI.card('When you are in voice', C.hourDow(v.hourDow, { label: 'Voice time by hour and weekday', fmt: function (x) { return U.dur(x) + ' in voice'; } }), { cls: 'c12', sub: 'every hour of the week, in your local time' });
     let lt = '<table class="table"><thead><tr><th>#</th><th>With</th><th>Started</th><th class="r">Length</th></tr></thead><tbody>';
     longest.forEach(function (x, i) {
@@ -541,13 +544,14 @@
 
   /* ================================================================ activity */
   const EVENT_LABELS = {
-    app_opened: ['Times you opened Discord', 'zap'], notification_clicked: ['Notifications you clicked', 'activity'],
-    add_reaction: ['Reactions added', 'smile'], message_edited: ['Messages edited', 'type'],
-    start_call: ['Calls you started', 'phone'], join_call: ['Calls joined', 'phone'], join_voice_channel: ['Voice channel joins', 'mic'],
+    app_opened: ['Times you opened Discord', 'zap'], send_message: ['Messages Discord logged you sending', 'message'],
+    notification_clicked: ['Notifications you clicked', 'activity'], add_reaction: ['Reactions added', 'smile'],
+    message_edited: ['Messages edited', 'type'], join_voice_channel: ['Voice channel joins', 'mic'],
+    start_call: ['Calls you started', 'phone'], search_started: ['Searches run', 'search'],
+    guild_joined: ['Servers joined', 'server'], launch_game: ['Game launches seen', 'zap'],
     application_command_used: ['Slash commands used', 'hash'], slash_command_used: ['Slash commands used', 'hash'],
-    guild_joined: ['Servers joined', 'server'], search_started: ['Searches run', 'search'], channel_opened: ['Channel switches', 'message'],
-    login_successful: ['Logins', 'user'], session_start: ['Sessions started', 'zap'], message_deleted: ['Messages deleted', 'type'],
-    send_message: ['Messages sent (logged)', 'message'], friend_request_sent: ['Friend requests sent', 'users']
+    channel_opened: ['Channel switches', 'message'], join_call: ['Calls joined', 'phone'],
+    login_successful: ['Logins', 'user'], session_start: ['Sessions started', 'zap'], friend_request_sent: ['Friend requests sent', 'users']
   };
   function humanEvent(t) {
     const s = String(t).replace(/_/g, ' ');
@@ -606,11 +610,16 @@
       let shown = 0;
       Object.keys(EVENT_LABELS).forEach(function (k) {
         const lb = EVENT_LABELS[k];
-        const n = counts.get(k);
-        if (!n || seen.has(lb[0]) || shown >= 7) return;
+        let n = counts.get(k);
+        if (!n || seen.has(lb[0]) || shown >= 11) return;
         seen.add(lb[0]);
         shown++;
-        h += UI.tile({ icon: lb[1], label: lb[0], value: UI.cu(n, 'compact'), sub: 'event “' + esc(k) + '”' });
+        let sub = 'event “' + esc(k) + '”';
+        if (k === 'send_message' && year == null && A.sentUnique) {
+          n = A.sentUnique; // repeated log lines removed
+          if (n > data.totalMessages) sub = U.num(n - data.totalMessages) + ' more than this package holds (deleted since, or in deleted channels)';
+        }
+        h += UI.tile({ icon: lb[1], label: lb[0], value: UI.cu(n, 'compact'), sub: sub });
       });
       h += UI.card('Logged events over time', '<div class="chart" id="acChart"></div>', { cls: 'c12', sub: 'per month' });
       const os = U.top(A.os, 8), places = U.top(A.places, 10), reacts = U.top(A.reactions, 24);
@@ -628,6 +637,8 @@
         g += '</div>';
         h += UI.card('Reactions you add', g, { cls: 'c12', sub: 'all time' });
       }
+      const games = U.top(A.games, 12);
+      if (games.length) h += UI.card('Games you launched most', UI.rank(games.map(function (x) { return { label: x[0], value: x[1], display: U.num(x[1]) + '×', color: 'var(--s2)' }; })), { cls: 'c12', sub: 'how often Discord saw each game start, all time · ' + U.plural(A.games.size, 'game') + ' in total' });
       const evs = U.top(counts, 60);
       let et = '<div class="tablewrap" style="max-height:420px;overflow:auto"><table class="table"><thead><tr><th>Event</th><th>Raw name</th><th class="r">Count</th></tr></thead><tbody>';
       evs.forEach(function (x) { et += '<tr><td>' + esc(humanEvent(x[0])) + '</td><td class="dim">' + esc(x[0]) + '</td><td class="r">' + U.num(x[1]) + '</td></tr>'; });

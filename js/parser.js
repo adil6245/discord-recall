@@ -378,7 +378,7 @@
         const others = recips.filter(function (r) { return r !== selfId; });
         ch.members = others;
         let nm = typeof cj.name === 'string' ? cj.name.trim() : '';
-        if (!nm && label && !/^(none|null)$/i.test(label)) nm = label.trim();
+        if (!nm && label && !/^(none|null|unknown channel)$/i.test(label.trim())) nm = label.trim();
         if (!nm) {
           nm = others.length
             ? others.slice(0, 3).map(nameOf).join(', ') + (others.length > 3 ? ' +' + (others.length - 3) : '')
@@ -390,20 +390,30 @@
         let gid = g && g.id ? String(g.id) : '';
         let gname = (g && typeof g.name === 'string' && g.name) || (gid && typeof serverIndex[gid] === 'string' && serverIndex[gid]) || '';
         let cname = typeof cj.name === 'string' ? cj.name : '';
+        // Index labels read "channel, server" in current packages and "channel in server" in older ones.
+        // A server you have left keeps its name there ("Unknown channel, Some Server") even though
+        // channel.json no longer says anything about it.
         if (label && !/^(none|null)$/i.test(label)) {
-          if (cname && label.indexOf(cname + ' in ') === 0) {
+          if (cname && label.indexOf(cname + ', ') === 0) {
+            if (!gname) gname = label.slice(cname.length + 2);
+          } else if (cname && label.indexOf(cname + ' in ') === 0) {
             if (!gname) gname = label.slice(cname.length + 4);
           } else {
-            const p = label.indexOf(' in ');
-            if (p > 0) { if (!cname) cname = label.slice(0, p); if (!gname) gname = label.slice(p + 4); }
+            const pc = label.indexOf(', '), pi = label.indexOf(' in ');
+            let p = -1, sep = 0;
+            if (pc > 0 && (pi < 0 || pc < pi)) { p = pc; sep = 2; } else if (pi > 0) { p = pi; sep = 4; }
+            if (p > 0) { if (!cname) cname = label.slice(0, p); if (!gname) gname = label.slice(p + sep); }
             else if (!cname) cname = label;
           }
         }
+        gname = String(gname || '').trim();
+        if (/^unknown (channel|server)$/i.test(gname)) gname = '';
+        if (!cname || /^unknown channel$/i.test(cname)) cname = 'unknown-channel-' + c.id.slice(-4);
         if (!gid) gid = gname ? 'n:' + gname : 'unknown';
         if (!gname) gname = gid === 'unknown' ? 'Unknown servers' : 'Server …' + gid.slice(-4);
         ch.guildId = gid;
         ch.guildName = gname;
-        ch.name = cname || 'unknown-channel';
+        ch.name = cname;
       }
       channels.push(ch);
     }
@@ -518,6 +528,8 @@
   const RE_G = /"guild_id":\s*"?(\d+)/;
   const RE_DUR = /"duration":\s*"?(\d+)/;
   const RE_EMOJI = /"emoji_name":\s*"((?:[^"\\]|\\.)*)"/;
+  const RE_GAME = /"game":\s*"((?:[^"\\]|\\.)*)"/;
+  const RE_MSGID = /"message_id":\s*"?(\d+)/;
 
   /**
    * Streams the activity log (it can be gigabytes) and fills data.activity.
@@ -530,8 +542,9 @@
     if (!files.length) return null;
     const A = {
       lines: 0, counts: new Map(), byYear: new Map(), byMonth: new Map(), os: new Map(), places: new Map(),
-      reactions: new Map(), first: 0, last: 0, partial: false, sessions: []
+      reactions: new Map(), games: new Map(), sentUnique: 0, first: 0, last: 0, partial: false, sessions: []
     };
+    const sentIds = new Set(); // the log repeats some lines; a sent message counts once
     const vev = [];
     let total = 0;
     for (let k = 0; k < files.length; k++) {
@@ -546,7 +559,7 @@
       if (!m) return;
       const type = m[1];
       A.lines++;
-      U.inc(A.counts, type);
+      U.incOwn(A.counts, type);
       let tm = RE_TS.exec(s);
       let t = tm ? U.parseTs(tm[1]) : 0;
       if (!t) {
@@ -559,17 +572,17 @@
         const y = d.getFullYear();
         let ym = A.byYear.get(y);
         if (!ym) { ym = new Map(); A.byYear.set(y, ym); }
-        U.inc(ym, type);
+        U.incOwn(ym, type);
         U.inc(A.byMonth, y * 12 + d.getMonth());
         if (!A.first || t < A.first) A.first = t;
         if (t > A.last) A.last = t;
       }
       const om = RE_OS.exec(s);
-      if (om) U.inc(A.os, decodeJsonStr(om[1]));
+      if (om) U.incOwn(A.os, decodeJsonStr(om[1]));
       const cm = RE_CITY.exec(s);
       if (cm) {
         const cc = RE_CC.exec(s);
-        U.inc(A.places, decodeJsonStr(cm[1]) + (cc ? ', ' + cc[1] : ''));
+        U.incOwn(A.places, decodeJsonStr(cm[1]) + (cc ? ', ' + cc[1] : ''));
       }
       if (type === 'join_voice_channel' || type === 'leave_voice_channel') {
         // the moment the app recorded the event is closer to the truth than when Discord received it
@@ -577,11 +590,20 @@
         const vt = (ct && U.parseTs(ct[1])) || t;
         if (vt) {
           const c = RE_CH.exec(s), g = RE_G.exec(s), du = RE_DUR.exec(s);
-          vev.push({ t: vt, j: type === 'join_voice_channel', ch: c ? c[1] : '', g: g ? g[1] : '', d: du ? +du[1] : 0 });
+          vev.push({ t: vt, j: type === 'join_voice_channel', ch: c ? U.own(c[1]) : '', g: g ? U.own(g[1]) : '', d: du ? +du[1] : 0 });
         }
       } else if (type === 'add_reaction') {
         const em = RE_EMOJI.exec(s);
-        if (em && em[1]) U.inc(A.reactions, decodeJsonStr(em[1]));
+        if (em && em[1]) U.incOwn(A.reactions, decodeJsonStr(em[1]));
+      } else if (type === 'send_message') {
+        const mi = RE_MSGID.exec(s);
+        // ids are compared as plain numbers: the rounding only merges ids from the same millisecond
+        const idn = mi ? Number(mi[1]) : 0;
+        if (!idn || sentIds.size >= 4000000) A.sentUnique++;
+        else if (!sentIds.has(idn)) { sentIds.add(idn); A.sentUnique++; }
+      } else if (type === 'launch_game') {
+        const gm = RE_GAME.exec(s);
+        if (gm && gm[1]) U.incOwn(A.games, decodeJsonStr(gm[1]));
       }
     }
 
@@ -624,63 +646,65 @@
     return A;
   };
 
-  /** Pair join/leave voice events (per channel) into sessions {s:start sec, d:seconds, ch, g}. */
+  /**
+   * Voice sessions {s:start sec, d:seconds, ch, g} from join/leave events.
+   * A leave event states how long the session lasted (Discord reports milliseconds); that figure is used
+   * when present. Otherwise the session runs from the matching join on the same channel to the leave.
+   */
   function buildSessions(vev) {
     vev.sort(function (a, b) { return a.t - b.t || (a.j === b.j ? 0 : a.j ? -1 : 1); });
+    const MAX_PAIR = 86400, MAX_DUR = 7 * 86400;
+    // pass 1: match each leave with the join before it on the same channel
     const open = new Map();
-    const sessions = [];
-    const unpaired = [];
     const ratios = [];
-    const MAX = 86400;
+    let withDur = 0;
     for (let k = 0; k < vev.length; k++) {
-      let e = vev[k];
+      const e = vev[k];
       const key = e.ch || '?';
       if (e.j) { open.set(key, e); continue; }
+      if (e.d > 0) withDur++;
       let o = open.get(key);
-      if (!o && !e.ch && open.size) {
-        // a leave event that does not say which channel: close the most recent open session
+      if (o) open.delete(key);
+      else if (!e.ch && open.size) {
+        // a leave that does not say which channel: it closes the most recent open session
         let lastKey = null;
         open.forEach(function (v, k2) { if (lastKey === null || v.t >= open.get(lastKey).t) lastKey = k2; });
         o = open.get(lastKey);
         open.delete(lastKey);
-        e = { t: e.t, j: false, ch: o.ch, g: e.g || o.g, d: e.d };
+        e.ch = o.ch;
       }
       if (o) {
-        open.delete(key);
         const d = e.t - o.t;
-        if (d > 0 && d <= MAX) {
-          sessions.push({ s: o.t, d: d, ch: e.ch, g: e.g || o.g });
+        if (!e.g) e.g = o.g;
+        if (d > 0 && d <= MAX_PAIR) {
+          e.p = d;
           if (e.d > 0 && d >= 30) ratios.push(e.d / d);
         }
-      } else if (e.d > 0) {
-        unpaired.push(e);
       }
     }
-    // Leave events without a matching join: use their own duration field, but only once the
-    // paired sessions tell us whether that field is in milliseconds or seconds.
-    if (unpaired.length && ratios.length >= 3) {
+    // unit of the duration field: confirmed against matched pairs when there are some
+    let unit = withDur ? 1000 : 0;
+    if (ratios.length >= 3) {
       ratios.sort(function (a, b) { return a - b; });
       const med = ratios[Math.floor(ratios.length / 2)];
-      const unit = med > 500 && med < 2000 ? 1000 : med > 0.5 && med < 2 ? 1 : 0;
-      if (unit) {
-        const spans = new Map();
-        sessions.forEach(function (s) {
-          let a = spans.get(s.ch);
-          if (!a) { a = []; spans.set(s.ch, a); }
-          a.push(s);
-        });
-        unpaired.forEach(function (e) {
-          const d = Math.round(e.d / unit);
-          if (d <= 0 || d > MAX) return;
-          const s0 = e.t - d;
-          const a = spans.get(e.ch) || [];
-          for (let i = 0; i < a.length; i++) if (a[i].s < e.t + 2 && a[i].s + a[i].d > s0 - 2) return; // overlaps a known session
-          const ns = { s: s0, d: d, ch: e.ch, g: e.g };
-          sessions.push(ns);
-          if (!spans.has(e.ch)) spans.set(e.ch, a);
-          a.push(ns);
-        });
-      }
+      unit = med > 300 && med < 3000 ? 1000 : med > 0.3 && med < 3 ? 1 : 0;
+    }
+    // pass 2: one session per leave event
+    const lastEnd = new Map();
+    const sessions = [];
+    for (let k = 0; k < vev.length; k++) {
+      const e = vev[k];
+      if (e.j) continue;
+      let d = unit && e.d > 0 ? Math.round(e.d / unit) : 0;
+      if (!(d > 0 && d <= MAX_DUR)) d = e.p || 0;
+      if (!(d > 0)) continue;
+      const key = e.ch || '?';
+      const prevEnd = lastEnd.get(key) || 0;
+      if (e.t <= prevEnd + 1) continue; // the same leave, repeated in the log
+      const start = Math.max(e.t - d, prevEnd); // never overlap the previous session on this channel
+      if (e.t - start <= 0) continue;
+      sessions.push({ s: start, d: e.t - start, ch: e.ch, g: e.g });
+      lastEnd.set(key, e.t);
     }
     sessions.sort(function (a, b) { return a.s - b.s; });
     return sessions;

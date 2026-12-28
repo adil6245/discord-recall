@@ -195,6 +195,7 @@
     document.querySelectorAll('#navLinks a').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-nav') === navName); });
     $('scopeBar').hidden = !!out.hideScope;
     root.innerHTML = out.html;
+    root.removeAttribute('data-stale');
     UI.afterRender(root);
     if (!keepScroll) { $('main').scrollTop = 0; window.scrollTo(0, 0); }
     if (out.mount) {

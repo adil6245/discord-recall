@@ -48,6 +48,7 @@
   const LINKS = ['https://www.youtube.com/watch?v=', 'https://tenor.com/view/', 'https://github.com/example/repo/pull/',
     'https://www.reddit.com/r/gaming/comments/', 'https://open.spotify.com/track/', 'https://twitter.com/user/status/',
     'https://en.wikipedia.org/wiki/', 'https://store.steampowered.com/app/'];
+  const GAMES = ['Stardew Valley', 'Hollow Knight', 'Rocket League', 'Minecraft', 'Celeste', 'Hades', 'Terraria', 'Overcooked! 2', 'Portal 2', 'Slay the Spire'];
   const LAUGHS = ['lmao', 'hahaha', 'lol', 'lmfao', 'xD', 'hahahaha'];
   const HOURW = [3, 2, 1, 1, 0.5, 0.5, 1, 2, 3, 4, 4, 5, 6, 6, 6, 7, 8, 9, 10, 12, 14, 14, 11, 6];
   const CITIES = [['Lisbon', 'PT', 70], ['Porto', 'PT', 12], ['Berlin', 'DE', 8], ['London', 'GB', 6], ['Toronto', 'CA', 4]];
@@ -196,6 +197,10 @@
       if (groups[i][0]) cj.name = groups[i][0];
       files.set('Messages/c' + chId + '/channel.json', JSON.stringify(cj));
       index[chId] = groups[i][0] || null;
+      if (i === 1) { // most real group chats carry no name and no member list at all
+        files.set('Messages/c' + chId + '/channel.json', JSON.stringify({ id: chId, type: 'GROUP_DM' }));
+        index[chId] = 'Unknown channel';
+      }
     }
 
     /* ---- servers ---- */
@@ -221,7 +226,9 @@
           : { id: chId, type: 'GUILD_TEXT', name: chans[k], guild: { id: gid, name: name } };
         if (i === 5 && k === 1) delete cj.guild; // exercise the index-label fallback
         files.set('Messages/c' + chId + '/channel.json', JSON.stringify(cj));
-        index[chId] = chans[k] + ' in ' + name;
+        // current packages write "channel, server"; older ones "channel in server"
+        index[chId] = csv ? chans[k] + ' in ' + name : chans[k] + ', ' + name;
+        if (i === 5 && k === 1) { delete cj.name; index[chId] = 'Unknown channel, ' + name; files.set('Messages/c' + chId + '/channel.json', JSON.stringify(cj)); }
       }
     }
 
@@ -274,6 +281,7 @@
       if (rnd() < 0.08) event('application_command_used', base + pickHour() * 3600000);
       if (rnd() < 0.04) event('search_started', base + pickHour() * 3600000);
       if (rnd() < 0.006) event('guild_joined', base + pickHour() * 3600000, { guild_id: pick(guildIds) });
+      if (rnd() < 0.35) event('launch_game', base + pickHour() * 3600000, { game: pick(GAMES), game_id: '9' + ri(100000, 999999) });
     }
     // voice: DM calls with the closest friends, plus server voice channels
     function voice(chId, gid, dayFrac0, dayFrac1, n) {
@@ -287,7 +295,7 @@
         if (!gid && rnd() < 0.5) event('start_call', st - 4000, { channel_id: chId });
         // a few sessions lose their join event (the app then falls back to the duration field)
         if (rnd() > 0.04) event('join_voice_channel', st, extra);
-        const ex2 = { channel_id: chId, channel_type: gid ? 2 : 1, duration: dur };
+        const ex2 = { channel_id: chId, channel_type: gid ? '2' : '1', duration: String(dur) }; // milliseconds, as text
         if (gid) ex2.guild_id = gid;
         event('leave_voice_channel', st + dur, ex2);
       }

@@ -44,7 +44,10 @@ Format assumptions were checked against two open-source tools that parse real pa
 (discord-data-package-explorer and dumpus-api): folder detection, `messages.json` / `messages.csv` fields,
 `channel.json` recipients and guild, index labels, quoted activity timestamps, `join_voice_channel` /
 `leave_voice_channel`, `analytics` vs `reporting` folders, the newer billing export for payments.
-It has not been run against a real personal package (none was available), only against generated ones in the real formats.
+It was then run against a real personal package (about 0.9 GB zipped, with a 4 GB activity log). That run changed four things:
+server channels are labelled `channel, server` in the index (older packages: `channel in server`); servers you have left
+keep their name there as `Unknown channel, <server>`; most group chats carry no name or member list; and
+`leave_voice_channel` states the session length itself, in milliseconds, which is now used in preference to pairing joins with leaves.
 
 | Check | Result |
 |---|---|
@@ -58,6 +61,7 @@ It has not been run against a real personal package (none was available), only a
 | All 231 screen and scope combinations of the demo data (every conversation and server) | no errors, no broken values |
 | Stress: 996,000 messages, 2,500 conversations, 1,025,000 activity events | loads in about 7 s; search across everything about 0.2 s |
 | Skip button during the activity log | opens the app with the rest of the data |
+| A real package, opened from disk in headless Chrome: every screen, every conversation, every server | loads in about 21 s, no errors, about 170 MB of memory |
 
 ## How to verify again
 
