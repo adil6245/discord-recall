@@ -24,7 +24,8 @@
   function newScope() {
     return {
       n: 0, chars: 0, words: 0, att: 0, links: 0, gifs: 0, emojiN: 0, mentionN: 0, caps: 0, questions: 0, laughs: 0,
-      byDay: new Map(), byMonth: new Map(), hourDow: new Uint32Array(168), byChannel: new Map(),
+      byDay: new Map(), byMonth: new Map(), byHour: new Map(), hourDow: new Uint32Array(168), byChannel: new Map(),
+      attKinds: new Map(), marathon: null,
       byKind: { dm: 0, group: 0, guild: 0 },
       wordsMap: new Map(), emojis: new Map(), custom: new Map(), domains: new Map(), mentions: new Map(),
       longest: null, longestLen: 0, first: 0, last: 0, firstMsg: null, lastMsg: null,
@@ -93,11 +94,40 @@
 
   function inc(map, k) { map.set(k, (map.get(k) || 0) + 1); }
 
+  const ATT_KINDS = {
+    png: 'Images', jpg: 'Images', jpeg: 'Images', webp: 'Images', bmp: 'Images', heic: 'Images', gif: 'GIFs',
+    mp4: 'Videos', mov: 'Videos', webm: 'Videos', mkv: 'Videos', avi: 'Videos',
+    mp3: 'Audio', ogg: 'Audio', wav: 'Audio', m4a: 'Audio', flac: 'Audio',
+    pdf: 'Documents', txt: 'Documents', doc: 'Documents', docx: 'Documents', xlsx: 'Documents', pptx: 'Documents', csv: 'Documents',
+    zip: 'Archives', rar: 'Archives', '7z': 'Archives'
+  };
+  function attKind(url) {
+    const m = /\.([a-z0-9]{2,5})(?:[?#]|$)/i.exec(url);
+    return (m && ATT_KINDS[m[1].toLowerCase()]) || 'Other files';
+  }
+
+  /* A "marathon" is one sitting in one conversation: messages no more than 10 minutes apart. */
+  const RUN_GAP = 600;
+  function runClose(tr, scopes) {
+    if (tr.ch && tr.n >= 5) {
+      const d = tr.prev - tr.start;
+      for (let i = 0; i < scopes.length; i++) {
+        const s = scopes[i];
+        if (s && (!s.marathon || d > s.marathon.d)) s.marathon = { ch: tr.ch, s: tr.start, d: d, n: tr.n };
+      }
+    }
+    tr.ch = null;
+  }
+
   function addTo(s, m, ch, an, dp) {
     s.n++;
     s.chars += m.c.length;
     s.words += an.wordCount;
-    if (m.a) s.att += m.a.split(/\s+/).length;
+    if (m.a) {
+      const parts = m.a.split(/\s+/);
+      s.att += parts.length;
+      for (let k = 0; k < parts.length; k++) inc(s.attKinds, attKind(parts[k]));
+    }
     s.links += an.links;
     s.gifs += an.gifs;
     s.caps += an.caps;
@@ -106,6 +136,7 @@
     s.emojiN += an.emojis.length + an.custom.length;
     s.mentionN += an.mentions.length;
     inc(s.byDay, dp.day);
+    inc(s.byHour, dp.day * 24 + dp.hour);
     inc(s.byMonth, dp.month);
     s.hourDow[dp.dow * 24 + dp.hour]++;
     inc(s.byChannel, ch.id);
@@ -130,6 +161,7 @@
     const total = data.totalMessages || 1;
     let done = 0;
     let last = U.now();
+    const tr = { ch: null, start: 0, prev: 0, n: 0, ys: null };
     for (let c = 0; c < data.channels.length; c++) {
       const ch = data.channels[c];
       ch.byYear = new Map();
@@ -142,6 +174,8 @@
         let ys = S.years.get(dp.year);
         if (!ys) { ys = newScope(); ys.year = dp.year; S.years.set(dp.year, ys); }
         addTo(ys, m, ch, an, dp);
+        if (tr.ch === ch && m.t - tr.prev <= RUN_GAP) { tr.prev = m.t; tr.n++; }
+        else { runClose(tr, [S.all, tr.ys]); tr.ch = ch; tr.start = m.t; tr.prev = m.t; tr.n = 1; tr.ys = ys; }
         inc(ch.byYear, dp.year);
         done++;
         if ((done & 511) === 0 && U.now() - last > 30) {
@@ -151,6 +185,7 @@
         }
       }
     }
+    runClose(tr, [S.all, tr.ys]);
     progress('stats', 1, U.num(done) + ' messages analysed');
     data.S = S;
     data.years = Array.from(S.years.keys()).sort(function (a, b) { return a - b; });
@@ -174,6 +209,7 @@
     const dp = {};
     let last = U.now();
     let done = 0;
+    const tr = { ch: null, start: 0, prev: 0, n: 0 };
     for (let c = 0; c < channels.length; c++) {
       const ch = channels[c];
       const msgs = ch.msgs;
@@ -183,9 +219,12 @@
         if (year != null && dp.year !== year) continue;
         analyze(m.c, an);
         addTo(s, m, ch, an, dp);
+        if (tr.ch === ch && m.t - tr.prev <= RUN_GAP) { tr.prev = m.t; tr.n++; }
+        else { runClose(tr, [s]); tr.ch = ch; tr.start = m.t; tr.prev = m.t; tr.n = 1; }
         if ((++done & 511) === 0 && U.now() - last > 30) { await U.tick(); last = U.now(); }
       }
     }
+    runClose(tr, [s]);
     if (cache.size >= 16) cache.delete(cache.keys().next().value);
     cache.set(k, s);
     return s;
@@ -201,8 +240,15 @@
       if (run > best) { best = run; bestEnd = days[i]; }
       prev = days[i];
     }
+    let gap = null;
+    for (let i = 1; i < days.length; i++) {
+      const g = days[i] - days[i - 1] - 1;
+      if (g > 0 && (!gap || g > gap.len)) gap = { len: g, from: days[i - 1] + 1, to: days[i] - 1 };
+    }
     let busy = null;
     s.byDay.forEach(function (n, d) { if (!busy || n > busy.n) busy = { day: d, n: n }; });
+    let busyHour = null;
+    s.byHour.forEach(function (n, hk) { if (!busyHour || n > busyHour.n) busyHour = { key: hk, n: n }; });
     let busyMonth = null;
     s.byMonth.forEach(function (n, mo) { if (!busyMonth || n > busyMonth.n) busyMonth = { month: mo, n: n }; });
     const hours = new Array(24).fill(0);
@@ -217,7 +263,7 @@
     s._d = {
       days: days, activeDays: days.length,
       streak: { len: best, start: bestEnd - best + 1, end: bestEnd },
-      busiestDay: busy, busiestMonth: busyMonth,
+      busiestDay: busy, busiestMonth: busyMonth, busiestHour: busyHour, longestBreak: gap,
       hours: hours, dows: dows, moy: moy, byYear: byYear,
       peakHour: U.argmax(hours), peakDow: U.argmax(dows),
       nightShare: s.n ? night / s.n : 0,
@@ -324,6 +370,14 @@
     if (G) return G.name;
     const nm = data.serverIndex[gid];
     return typeof nm === 'string' && nm ? nm : 'Server …' + String(gid).slice(-4);
+  };
+
+  /** game launches seen in the activity log, for the scope */
+  ST.games = function (data, year) {
+    const A = data.activity;
+    if (!A || !A.games) return new Map();
+    if (year == null) return A.games;
+    return (A.gamesByYear && A.gamesByYear.get(year)) || new Map();
   };
 
   /* activity event counts for the scope */

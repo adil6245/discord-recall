@@ -232,6 +232,7 @@
     }
     requestAnimationFrame(frame);
   }
+  UI.countUp = countUp;
   UI.afterRender = function (root) {
     let i = 0;
     root.querySelectorAll('.reveal').forEach(function (el) { el.style.setProperty('--i', Math.min(i++, 16)); });

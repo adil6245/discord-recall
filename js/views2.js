@@ -58,6 +58,31 @@
       });
       rising.sort(function (p, q) { return q.d - p.d; });
       h += '<div class="grid" style="margin-top:16px">';
+      // who held the top spot, month by month
+      const mKeys = Array.from(S.byMonth.keys());
+      const m0 = Math.min.apply(null, mKeys), m1 = Math.max.apply(null, mKeys);
+      const runs = [], reign = new Map();
+      for (let mo = m0; mo <= m1 && m1 - m0 < 600; mo++) {
+        const R = VH.monthRange(mo);
+        const top = VH.rangeCounts(R.from, R.to, ['dm', 'group'])[0];
+        if (!top) continue;
+        U.inc(reign, top.ch.id);
+        const lastRun = runs[runs.length - 1];
+        if (lastRun && lastRun.ch === top.ch) { lastRun.to = mo; lastRun.len++; } else runs.push({ ch: top.ch, from: mo, to: mo, len: 1 });
+      }
+      if (runs.length > 1) {
+        let bar = '<div class="eras">';
+        runs.forEach(function (x) {
+          const inf = UI.chInfo(x.ch);
+          bar += '<a href="' + esc(inf.href) + '" style="flex:' + x.len + ' 1 0;--c:' + U.colorFor(inf.av.key) + '" data-tip="' + esc(inf.title + '\n' + U.monthStr(x.from) + (x.to > x.from ? ' – ' + U.monthStr(x.to) : '') + ' · ' + U.plural(x.len, 'month')) + '">' + (x.len >= 4 ? esc(inf.title) : '') + '</a>';
+        });
+        bar += '</div><div class="row dim" style="justify-content:space-between;font-size:12px;margin:6px 0 14px"><span>' + esc(U.monthStr(m0)) + '</span><span>' + esc(U.monthStr(m1)) + '</span></div>';
+        h += UI.card('Your number one, month by month', bar + UI.rank(U.top(reign, 6).map(function (x) {
+          const it = VH.chItem(data.chById.get(x[0]), x[1], 0);
+          it.display = U.plural(x[1], 'month');
+          return it;
+        })), { cls: 'c12', sub: 'the person or group you messaged most in each month · below: who held the top spot longest' });
+      }
       h += UI.card('On the rise', UI.rank(rising.slice(0, 6).map(function (x) {
         const it = VH.chItem(x.ch, x.d, 0, U.num(x.recent) + ' in the last 12 months, ' + U.num(x.prior) + ' the 12 before');
         it.display = '+' + U.num(x.d);
@@ -161,11 +186,13 @@
 
     if (o.extra) h += o.extra;
     const p = VH.persona(d);
-    const fc = o.lately ? 'c6' : 'c4';
-    h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day), where: o.where }), cls: fc });
-    h += UI.fact({ emoji: p.emoji, k: 'Rhythm', v: esc(p.name), s: 'peaks around ' + esc(U.hourStr(d.peakHour)) + ', mostly on ' + U.DOWS_LONG[d.peakDow] + 's', cls: fc });
-    h += UI.fact({ icon: 'flame', k: 'Longest streak', v: U.plural(d.streak.len, 'day') + ' in a row', s: esc(U.dayStr(d.streak.start)) + ' → ' + esc(U.dayStr(d.streak.end)), cls: fc });
-    if (o.lately) h += UI.fact({ icon: 'activity', k: 'Lately', v: esc(o.lately.v), s: esc(o.lately.s), cls: fc });
+    if (o.lately) h += UI.fact({ icon: 'activity', k: 'Lately', v: esc(o.lately.v), s: esc(o.lately.s), cls: 'c12' });
+    h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day), where: o.where }) });
+    if (d.busiestHour) h += UI.fact({ icon: 'zap', k: 'Busiest single hour', v: U.num(d.busiestHour.n) + ' messages', s: esc(VH.hourKeyStr(d.busiestHour.key)), href: VH.dayHref(Math.floor(d.busiestHour.key / 24), d.busiestHour.key % 24) });
+    h += UI.fact({ emoji: p.emoji, k: 'Rhythm', v: esc(p.name), s: 'peaks around ' + esc(U.hourStr(d.peakHour)) + ', mostly on ' + U.DOWS_LONG[d.peakDow] + 's' });
+    h += UI.fact({ icon: 'flame', k: 'Longest streak', v: U.plural(d.streak.len, 'day') + ' in a row', s: esc(U.dayStr(d.streak.start)) + ' → ' + esc(U.dayStr(d.streak.end)) });
+    if (S.marathon) h += UI.fact({ icon: 'message', k: 'Longest sitting', v: esc(U.dur(S.marathon.d)) + ' non-stop', s: U.num(S.marathon.n) + ' messages on ' + esc(U.date(S.marathon.s)) + (o.multi ? ' in ' + esc(UI.chInfo(S.marathon.ch).title) : ''), href: '#/c/' + encodeURIComponent(S.marathon.ch.id) + '?at=' + VH.lowerBound(S.marathon.ch.msgs, S.marathon.s) });
+    if (d.longestBreak) h += UI.fact({ icon: 'moon', k: 'Longest silence', v: U.plural(d.longestBreak.len, 'day'), s: esc(U.dayStr(d.longestBreak.from)) + ' → ' + esc(U.dayStr(d.longestBreak.to)) });
 
     if (S.firstMsg) {
       const F = S.firstMsg;
@@ -280,12 +307,12 @@
       if (vSessions.length) {
         const byLen = vSessions.slice().sort(function (p, q) { return q.d - p.d; }).slice(0, 8);
         let ct = '<table class="table"><thead><tr><th>#</th><th>Started</th><th class="r">Length</th></tr></thead><tbody>';
-        byLen.forEach(function (s2, i) { ct += '<tr><td class="dim">' + (i + 1) + '</td><td>' + esc(U.dateTime(s2.s)) + '</td><td class="r"><b>' + esc(U.dur(s2.d)) + '</b></td></tr>'; });
+        byLen.forEach(function (s2, i) { ct += '<tr><td class="dim">' + (i + 1) + '</td><td><a href="' + VH.dayHref(U.dayNumOfTs(s2.s)) + '">' + esc(U.dateTime(s2.s)) + '</a></td><td class="r"><b>' + esc(U.dur(s2.d)) + '</b></td></tr>'; });
         ct += '</tbody></table>';
         const vm = new Map();
         vSessions.forEach(function (s2) { const dt = new Date(s2.s * 1000); U.inc(vm, dt.getFullYear() * 12 + dt.getMonth(), s2.d); });
         extra += UI.card(isGuild ? 'Hours in voice here' : 'Hours on call', '<div class="chart short" id="dtCalls"></div>', { cls: 'c6', sub: 'per month · ' + U.plural(vSessions.length, 'call') + ' between ' + esc(U.date(vSessions[0].s)) + ' and ' + esc(U.date(vSessions[vSessions.length - 1].s)) });
-        extra += UI.card('Longest calls', '<div class="tablewrap">' + ct + '</div>', { cls: 'c6', sub: 'average ' + esc(U.dur(vSecs / vSessions.length)) });
+        extra += UI.card('Longest calls', '<div class="tablewrap">' + ct + '</div>', { cls: 'c6', sub: 'average ' + esc(U.dur(vSecs / vSessions.length)), right: '<a class="btn ghost small" href="#/voice?ch=' + encodeURIComponent(ch.id) + '">Every call</a>' });
         callSeries = VH.series(vm, year);
         callSeries.values = callSeries.values.map(function (x) { return Math.round(x / 360) / 10; });
       }

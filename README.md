@@ -21,15 +21,18 @@ In Discord: **User Settings → Data & Privacy → Request all of my data**. Tic
 
 | Screen | What is on it |
 |---|---|
-| **Overview** | total messages, words, people, servers, voice time, streaks, where your messages went, top people and servers, "on this day" |
-| **Timeline** | per year and per month charts, a calendar of every day, a card for each year, your top five people year by year, biggest months, busiest days, milestones |
+| **Overview** | total messages, words, people, servers, voice time, streaks, where your messages went, top people and servers, "on this day", busiest hour, longest sitting, longest break |
+| **Recap** | a year in review (or your whole history) as a ten-slide story: totals, your number one, home server, voice hours, rhythm, word of the year, top games, streaks |
+| **Timeline** | per year and per month charts, a calendar of every day, a card for each year, how each year compares (messages, emoji use, late nights, new people, word of the year), your top five people year by year, biggest months, busiest days and hours, milestones |
+| **A month** | click any month: a calendar of its days with messages and call time, per-day charts, top people and servers |
+| **A day** | click any day: a 24-hour strip of messages and calls, messages and call minutes per hour, who you talked to, the calls, and everything you sent, hour by hour |
 | **Habits** | hour-by-weekday heatmap, your chat "type", weekend effect, how you write |
-| **People** | everyone you have ever DMed with message counts, first and last contact and call time; sort, filter, rising and drifted-apart lists |
-| **A person** | messages over time, yearly rank, hours and weekdays, words and emoji you use with them, calls, recent trend, first and longest message, and every message you sent them |
+| **People** | everyone you have ever DMed with message counts, first and last contact and call time; sort and filter; who held your top spot month by month; rising and drifted-apart lists |
+| **A person** | messages over time, yearly rank, hours and weekdays, words and emoji you use with them, calls, recent trend, busiest day and hour, longest sitting, longest silence, first and longest message, and every message you sent them |
 | **Servers** | every server and channel you posted in, plus servers where you only lurk |
-| **Words & emoji** | vocabulary cloud, top words, emoji, server emoji, links, mentions, counters |
-| **Calls & voice** | total time, sessions, who you call most, server voice time, when you are in voice, longest sessions |
-| **Activity & account** | account age, friends, payments, what Discord logged (app opens, reactions, devices, places and more) |
+| **Words & emoji** | vocabulary cloud, top words, emoji, server emoji, links, what you attach, mentions, counters |
+| **Calls & voice** | total time, sessions, hours per month, year, weekday and hour, a calendar of every day in voice, who you call most, server voice time, longest sessions, and a full call log you can filter and sort |
+| **Activity & account** | account age, friends, payments, what Discord logged (app opens, messages sent including deleted ones, reactions, devices, places), the games you launched most |
 | **Search** | search every message with filters; shows how often you said it over time and to whom |
 
 The year buttons at the top re-compute every screen for that year.
@@ -38,7 +41,9 @@ The year buttons at the top re-compute every screen for that year.
 
 - A Discord package only contains **messages you sent**, not replies you received. Every count is about your side.
 - Times are shown in this computer's time zone.
-- Call and voice time comes from join and leave events in the activity log. A session is only counted when the log has both ends (or a leave event that states its own length).
+- Call and voice time comes from the activity log: each time you leave a call or voice channel, Discord records how long you were in it.
+- Servers you have left are still named (the package's index keeps their names). Servers you only used for voice are shown by ID unless you ticked **Servers** when requesting your data.
+- Most group chats have no name in the package, so they appear as "Group chat …1234".
 - Attachment links in old messages may have expired on Discord's side.
 - Nothing is saved between visits: close the tab and the data is gone from the browser. Drop the zip again next time.
 

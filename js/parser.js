@@ -542,7 +542,7 @@
     if (!files.length) return null;
     const A = {
       lines: 0, counts: new Map(), byYear: new Map(), byMonth: new Map(), os: new Map(), places: new Map(),
-      reactions: new Map(), games: new Map(), sentUnique: 0, first: 0, last: 0, partial: false, sessions: []
+      reactions: new Map(), games: new Map(), gamesByYear: new Map(), sentUnique: 0, first: 0, last: 0, partial: false, sessions: []
     };
     const sentIds = new Set(); // the log repeats some lines; a sent message counts once
     const vev = [];
@@ -603,7 +603,16 @@
         else if (!sentIds.has(idn)) { sentIds.add(idn); A.sentUnique++; }
       } else if (type === 'launch_game') {
         const gm = RE_GAME.exec(s);
-        if (gm && gm[1]) U.incOwn(A.games, decodeJsonStr(gm[1]));
+        if (gm && gm[1]) {
+          const name = decodeJsonStr(gm[1]);
+          U.incOwn(A.games, name);
+          if (t) {
+            const gy = new Date(t * 1000).getFullYear();
+            let gmap = A.gamesByYear.get(gy);
+            if (!gmap) { gmap = new Map(); A.gamesByYear.set(gy, gmap); }
+            U.incOwn(gmap, name);
+          }
+        }
       }
     }
 

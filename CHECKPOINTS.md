@@ -19,7 +19,9 @@ If work stops part-way, read this file first: it says what is done, what is next
 | `js/demo.js` | generates a fake package in the real file formats (also used for testing) |
 | `js/charts.js` | Chart.js wrappers, heatmaps |
 | `js/ui.js` | shared UI pieces (tiles, ranked lists, tooltips, count-up, message rendering) |
-| `js/views.js` | every screen |
+| `js/views.js` | overview, timeline, habits, words, voice, activity |
+| `js/views2.js` | people, conversation detail, servers, server detail, search |
+| `js/views3.js` | a single day, a single month, the recap |
 | `js/app.js` | landing page, loading flow, router |
 | `tools/dev.js` | developer helper: `node tools/dev.js smoke`, `export <dir>`, `zip <file>` |
 
@@ -34,6 +36,9 @@ If work stops part-way, read this file first: it says what is done, what is next
 - [x] 7. Search and message browser
 - [x] 8. Tested (see below)
 - [x] 9. README
+- [x] 10. Verified against a real package; published at https://github.com/adil6245/discord-recall
+- [x] 11. Drill-down to a month, a day and an hour for messages and calls; call log; recap; yearly comparison,
+      word of the year, top-spot timeline, longest sitting and break, busiest hours, attachment kinds, top games
 
 Nothing is left open. Ideas that were deliberately not built: remembering the parsed data between visits
 (IndexedDB), showing custom emoji and avatars from Discord's servers (would need network requests).

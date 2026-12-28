@@ -166,6 +166,8 @@
     const g = Math.pow(Math.min(1, t), 0.6);
     return RAMP[Math.min(RAMP.length - 1, Math.floor(g * RAMP.length))];
   };
+  /** true when the heat colour for this intensity is light enough to need dark text on top */
+  C.heatIsLight = function (t) { return t > 0 && Math.floor(Math.pow(Math.min(1, t), 0.6) * RAMP.length) >= 4; };
   C.heatLegend = function () {
     let h = '<div class="heat-legend"><span>Less</span><i style="background:' + ZERO + '"></i>';
     for (let i = 0; i < RAMP.length; i += 2) h += '<i style="background:' + RAMP[i] + '"></i>';

@@ -76,14 +76,18 @@ async function main() {
       // only figures and headings are checked for broken values: message text may legitimately contain such words
       'function bad(){ var t = Array.from(view.querySelectorAll(".tile,.fact,.card-h,.hero,.rk .val,td.r")).map(function(e){ return e.innerText; }).join(" "); return /undefined|NaN|\\[object|Infinity/.test(t); }' +
       'var fixed = ["#/overview","#/timeline","#/habits","#/people","#/servers","#/words","#/voice","#/activity","#/search","#/search?q=the","#/search?link=1","#/search?file=1&where=dm"];' +
+      'var bd = DR.stats.derive(d.S.all).busiestDay.day; fixed.push("#/recap", DR.vh.dayHref(bd), DR.vh.dayHref(bd, 21), DR.vh.dayHref(bd + 4000), DR.vh.monthHref(DR.vh.dayRange(bd).month), "#/month/1999-12", "#/voice?ch=" + d.channels[0].id);' +
+      'var allDays = DR.stats.derive(d.S.all).days, stepD = Math.max(1, Math.ceil(allDays.length / 300)); var dayRoutes = allDays.filter(function(_, i){ return i % stepD === 0; }).map(function(x){ return DR.vh.dayHref(x); });' +
+      'var monthRoutes = Array.from(d.S.all.byMonth.keys()).map(function(m){ return DR.vh.monthHref(m); });' +
       'var convs = d.channels.map(function(c){ return "#/c/" + encodeURIComponent(c.id); });' +
       'var servers = Array.from(d.guilds.keys()).map(function(g){ return "#/s/" + encodeURIComponent(g); });' +
       'var ALL = ' + (all ? 'true' : 'false') + ';' +
       'if (!ALL) { convs = convs.slice(0, 3); servers = servers.slice(0, 2); }' +
-      'var out = { screens: 0, conversations: 0, servers: 0, problems: [], slowestMs: 0 };' +
+      'if (!ALL) { dayRoutes = dayRoutes.slice(0, 5); monthRoutes = monthRoutes.slice(0, 3); }' +
+      'var out = { screens: 0, conversations: 0, servers: 0, days: 0, months: 0, problems: [], slowestMs: 0 };' +
       'var scopes = ALL ? [null] : [null, d.years[Math.floor(d.years.length / 2)]];' +
       'for (var si = 0; si < scopes.length; si++) { DR.setYear(scopes[si]); await wait(60);' +
-      '  var groups = [["screens", fixed], ["conversations", convs], ["servers", servers]];' +
+      '  var groups = [["screens", fixed], ["conversations", convs], ["servers", servers], ["days", dayRoutes], ["months", monthRoutes]];' +
       '  for (var gi = 0; gi < groups.length; gi++) { var kind = groups[gi][0], list = groups[gi][1];' +
       '    for (var i = 0; i < list.length; i++) { var t0 = performance.now(); view.setAttribute("data-stale", "1"); location.hash = list[i];' +
       '      for (var k = 0; k < 400; k++) { await wait(15); if (!view.hasAttribute("data-stale") && !view.querySelector(".skeleton")) break; }' +
@@ -92,7 +96,7 @@ async function main() {
       '      if (title.textContent === "Something went wrong" || title.textContent === "Not found") out.problems.push(tag + ": " + title.textContent + " " + view.innerText.slice(0, 120));' +
       '      else if (bad()) out.problems.push(tag + ": broken value in figures");' +
       '      if (!toast.hidden && !/could not be read/.test(toast.textContent)) out.problems.push(tag + ": toast " + toast.textContent);' +
-      '      if (!view.querySelector(".card,.tile")) out.problems.push(tag + ": empty screen");' +
+      '      if (!view.querySelector(".card,.tile,.recap")) out.problems.push(tag + ": empty screen");' +
       '    } } }' +
       'DR.setYear(null); location.hash = "#/overview"; await wait(800); return JSON.stringify(out); })()');
     console.log('sweep     :', sweep);

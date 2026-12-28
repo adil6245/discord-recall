@@ -10,7 +10,7 @@
   DR.data = null;
 
   const NAV = [
-    ['overview', 'Overview', 'home'], ['timeline', 'Timeline', 'calendar'], ['habits', 'Habits', 'clock'],
+    ['overview', 'Overview', 'home'], ['recap', 'Recap', 'spark'], ['timeline', 'Timeline', 'calendar'], ['habits', 'Habits', 'clock'],
     ['people', 'People', 'users'], ['servers', 'Servers', 'server'], ['words', 'Words & emoji', 'type'],
     ['voice', 'Calls & voice', 'mic'], ['activity', 'Activity & account', 'activity'], ['search', 'Search', 'search']
   ];
