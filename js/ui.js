@@ -101,8 +101,9 @@
     return h + '</div>';
   };
 
-  /** segmented bar: parts [{label, value, color, dark}] */
-  UI.seg = function (parts) {
+  /** segmented bar: parts [{label, value, color}]; fmt formats a value for the legend and tooltip */
+  UI.seg = function (parts, fmt) {
+    fmt = fmt || U.num;
     const total = parts.reduce(function (a, p) { return a + p.value; }, 0);
     if (!total) return '';
     let bar = '<div class="seg" role="img" aria-label="' + esc(parts.map(function (p) { return p.label + ' ' + U.pctStr(p.value, total); }).join(', ')) + '">';
@@ -110,9 +111,9 @@
     parts.forEach(function (p) {
       if (p.value > 0) {
         const share = (100 * p.value) / total;
-        bar += '<span style="flex:' + p.value + ' 1 0;--c:' + p.color + '" data-tip="' + esc(p.label + '\n' + U.num(p.value) + ' · ' + U.pctStr(p.value, total)) + '">' + (share >= 9 ? U.pctStr(p.value, total) : '') + '</span>';
+        bar += '<span style="flex:' + p.value + ' 1 0;--c:' + p.color + '" data-tip="' + esc(p.label + '\n' + fmt(p.value) + ' · ' + U.pctStr(p.value, total)) + '">' + (share >= 9 ? U.pctStr(p.value, total) : '') + '</span>';
       }
-      leg += '<span><i style="--c:' + p.color + '"></i>' + esc(p.label) + '<b>' + U.num(p.value) + '</b></span>';
+      leg += '<span><i style="--c:' + p.color + '"></i>' + esc(p.label) + '<b>' + esc(fmt(p.value)) + '</b></span>';
     });
     return bar + '</div>' + leg + '</div>';
   };

@@ -135,7 +135,7 @@
       '<div class="who"><b>' + esc(u.displayName) + '</b><span>' + U.compact(data.totalMessages) + ' messages · ' + esc(data.meta.label) + '</span></div>';
     drawScopeBar();
     show('app');
-    if (!/^#\/\w/.test(location.hash)) history.replaceState(null, '', '#/overview');
+    history.replaceState(null, '', '#/overview'); // a freshly loaded package always opens on the overview
     render(false);
     if (data.meta.warnings.length) UI.toast(U.plural(data.meta.warnings.length, 'file') + ' could not be read. Details are at the bottom of “Activity & account”.', 7000);
   }

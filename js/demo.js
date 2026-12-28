@@ -256,7 +256,7 @@
       const city = wpick(CITIES, 2);
       const o = {
         event_type: type, event_id: 'AQEC' + Math.floor(rnd() * 1e12).toString(36), event_source: 'client', user_id: SELF, domain: 'Client',
-        client_send_timestamp: '"' + iso(ms + 800) + '"', timestamp: '"' + iso(ms) + '"',
+        client_send_timestamp: '"' + iso(ms + 800) + '"', client_track_timestamp: rnd() < 0.08 ? 'null' : '"' + iso(ms - 300) + '"', timestamp: '"' + iso(ms + 900) + '"',
         os: wpick(OSES, 1)[0], browser: 'Discord Client', city: city[0], country_code: city[1]
       };
       if (extra) for (const k in extra) o[k] = extra[k];

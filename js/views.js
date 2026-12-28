@@ -47,6 +47,36 @@
     return '#/search?' + p.toString();
   };
   VH.dayIso = function (dayNum) { return new Date(dayNum * 86400000).toISOString().slice(0, 10); };
+  /** first index in msgs (sorted by time) with t >= sec */
+  VH.lowerBound = function (msgs, sec) {
+    let lo = 0, hi = msgs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (msgs[mid].t < sec) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  /** messages per channel between two moments (epoch seconds, end exclusive), busiest first */
+  VH.rangeCounts = function (fromSec, toSec, kinds) {
+    const out = [];
+    DR.data.channels.forEach(function (ch) {
+      if (kinds.indexOf(ch.kind) < 0 || !ch.count || ch.last < fromSec || ch.first >= toSec) return;
+      const n = VH.lowerBound(ch.msgs, toSec) - VH.lowerBound(ch.msgs, fromSec);
+      if (n > 0) out.push({ ch: ch, n: n });
+    });
+    out.sort(function (a, b) { return b.n - a.n; });
+    return out;
+  };
+  VH.monthRange = function (monthIdx) {
+    const y = Math.floor(monthIdx / 12), m = monthIdx % 12;
+    const p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    return {
+      from: Math.floor(new Date(y, m, 1).getTime() / 1000), to: Math.floor(new Date(y, m + 1, 1).getTime() / 1000),
+      isoFrom: y + '-' + p2(m + 1) + '-01', isoTo: y + '-' + p2(m + 1) + '-' + p2(lastDay),
+      day0: Math.floor(Date.UTC(y, m, 1) / 86400000), days: lastDay
+    };
+  };
   VH.scopeWord = function () { return DR.state.year == null ? 'all time' : String(DR.state.year); };
   VH.noData = function (title) {
     const y = DR.state.year;
@@ -150,6 +180,22 @@
     h += UI.card('Top servers', UI.rank(guilds.slice(0, 8).map(function (x) { return VH.guildItem(x, S.byKind.guild); }), { empty: 'No server messages in this period.' }),
       { cls: 'c6', sub: 'by messages you sent', right: '<a class="btn ghost small" href="#/servers">See all</a>' });
 
+    // on this day, in earlier years
+    const today = new Date();
+    const otd = [];
+    data.years.forEach(function (y) {
+      const dt = new Date(Date.UTC(y, today.getMonth(), today.getDate()));
+      if (dt.getUTCMonth() !== today.getMonth()) return; // 29 February in a non-leap year
+      const dn = Math.floor(dt.getTime() / 86400000);
+      const n = data.S.all.byDay.get(dn);
+      if (n) otd.push({ y: y, n: n, dn: dn });
+    });
+    if (otd.length && year == null) {
+      h += UI.card('On this day', '<div class="chips">' + otd.reverse().map(function (x) {
+        return '<a class="chip" href="' + esc(VH.searchHref({ from: VH.dayIso(x.dn), to: VH.dayIso(x.dn) })) + '"><b>' + x.y + '</b> <small>' + U.plural(x.n, 'message') + '</small></a>';
+      }).join('') + '</div>', { cls: 'c12', sub: U.MONTHS_LONG[today.getMonth()] + ' ' + today.getDate() + ' in earlier years · click to read what you sent' });
+    }
+
     h += '</div><div class="section-title">Highlights</div><div class="grid">';
     if (d.busiestDay) h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages in one day', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day) }) });
     h += UI.fact({ icon: 'clock', k: 'Peak hour', v: esc(U.hourStr(d.peakHour)) + ' – ' + esc(U.hourStr((d.peakHour + 1) % 24)), s: U.DOWS_LONG[d.peakDow] + ' is your chattiest day', href: '#/habits' });
@@ -177,9 +223,9 @@
 
     if (year == null) {
       h += UI.card('Messages per year', '<div class="chart" id="tlYears"></div>', { cls: 'c6', sub: 'click a bar to focus on that year' });
-      h += UI.card('Messages per month', '<div class="chart" id="tlMonths"></div>', { cls: 'c6' });
+      h += UI.card('Messages per month', '<div class="chart" id="tlMonths"></div>', { cls: 'c6', sub: 'click a month to read it' });
     } else {
-      h += UI.card('Messages per month in ' + year, '<div class="chart" id="tlMonths"></div>', { cls: 'c12' });
+      h += UI.card('Messages per month in ' + year, '<div class="chart" id="tlMonths"></div>', { cls: 'c12', sub: 'click a month to read it' });
     }
 
     const calYear = year != null ? year : (DR.state.calYear && data.S.years.has(DR.state.calYear) ? DR.state.calYear : years[years.length - 1]);
@@ -233,6 +279,31 @@
       h += UI.card('Your top five, year by year', t, { cls: 'c12', sub: 'people and group chats you messaged most' });
     }
 
+    // month table: every month of the year, or the biggest months of all time
+    const monthList = year != null
+      ? Array.from({ length: 12 }, function (_, i) { return [year * 12 + i, S.byMonth.get(year * 12 + i) || 0]; }).filter(function (x) { return x[1] > 0; })
+      : U.top(S.byMonth, 12);
+    let mt2 = '<div class="tablewrap"><table class="table"><thead><tr>' + (year == null ? '<th>#</th>' : '') + '<th>Month</th><th class="r">Messages</th><th class="r">Active days</th><th>Top person</th><th>Top server</th><th></th></tr></thead><tbody>';
+    monthList.forEach(function (x, i) {
+      const R = VH.monthRange(x[0]);
+      let active = 0;
+      for (let k = 0; k < R.days; k++) if (all.byDay.has(R.day0 + k)) active++;
+      const tp = VH.rangeCounts(R.from, R.to, ['dm', 'group'])[0];
+      const gm = new Map();
+      VH.rangeCounts(R.from, R.to, ['guild']).forEach(function (z) { U.inc(gm, z.ch.guildId, z.n); });
+      const tg = U.top(gm, 1)[0];
+      const cell = function (ch) {
+        const inf = UI.chInfo(ch);
+        return '<a class="cellname" href="' + esc(inf.href) + '">' + UI.avatar(inf.av.name, inf.av.key, inf.av.sq ? 'sq' : '') + '<span>' + esc(inf.title) + '</span></a>';
+      };
+      mt2 += '<tr>' + (year == null ? '<td class="dim">' + (i + 1) + '</td>' : '') + '<td><b>' + esc(U.monthStr(x[0], true)) + '</b></td><td class="r">' + U.num(x[1]) + '</td><td class="r">' + active + '</td>' +
+        '<td>' + (tp ? cell(tp.ch) : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + (tg ? '<a class="cellname" href="#/s/' + encodeURIComponent(tg[0]) + '">' + UI.avatar(ST.guildName(data, tg[0]), tg[0], 'sq') + '<span>' + esc(ST.guildName(data, tg[0])) + '</span></a>' : '<span class="dim">—</span>') + '</td>' +
+        '<td class="r"><a class="dim" href="' + esc(VH.searchHref({ from: R.isoFrom, to: R.isoTo })) + '">read →</a></td></tr>';
+    });
+    mt2 += '</tbody></table></div>';
+    h += UI.card(year == null ? 'Biggest months' : 'Month by month', mt2, { cls: 'c12', sub: year == null ? 'your twelve busiest months ever' : 'every month of ' + year });
+
     // busiest days
     const busiest = U.top(S.byDay, 10);
     let bt = '<table class="table"><thead><tr><th>#</th><th>Day</th><th class="r">Messages</th><th></th></tr></thead><tbody>';
@@ -261,7 +332,11 @@
           C.bars(root.querySelector('#tlYears'), years.map(String), years.map(function (y) { return byYear.get(y) || 0; }),
             { unit: 'messages', label: 'Messages per year', onClick: function (i) { DR.setYear(years[i]); } });
         }
-        VH.drawSeries(root.querySelector('#tlMonths'), VH.series(S.byMonth, year), year, { unit: 'messages', label: 'Messages per month' });
+        const ms = VH.series(S.byMonth, year);
+        VH.drawSeries(root.querySelector('#tlMonths'), ms, year, {
+          unit: 'messages', label: 'Messages per month',
+          onClick: function (i) { const R = VH.monthRange(ms.months[i]); location.hash = VH.searchHref({ from: R.isoFrom, to: R.isoTo }); }
+        });
         const tabsEl = root.querySelector('#calTabs');
         if (tabsEl) tabsEl.addEventListener('click', function (e) {
           const b = e.target.closest('button[data-y]');
@@ -409,7 +484,9 @@
           ? 'The activity log was skipped while loading. Load the package again and let it finish to see call and voice time.'
           : 'Call and voice time comes from the <b>Activity</b> part of a Discord package, and this package does not include it. When you request your data from Discord, tick <b>Activity</b> as well.';
       } else if (!data.activity.sessions.length) {
-        why = 'The activity log in this package has no voice channel joins or leaves.' + (data.activity.partial ? ' Only part of the log was read.' : '');
+        why = data.activity.partial
+          ? 'The activity log was skipped part-way through loading, and the part that was read has no calls or voice sessions. Load the package again and let it finish.'
+          : 'The activity log in this package has no voice channel joins or leaves.';
       } else why = 'No calls or voice sessions were logged in ' + year + '. Pick another year above.';
       return { title: 'Calls & voice', html: '<div class="card">' + UI.empty('🎧', 'No voice time to show', why) + '</div>' };
     }
@@ -440,9 +517,9 @@
     h += UI.tile({ icon: 'flame', label: 'Biggest day', value: bestDay ? esc(U.dur(bestDay[1])) : '—', sub: bestDay ? esc(U.dayStr(bestDay[0], true)) : '' });
     h += UI.card('Hours in voice', '<div class="chart" id="vcChart"></div>', { cls: 'c8', sub: 'per month' });
     h += UI.card('Calls or servers?', UI.seg([
-      { label: 'Direct and group calls', value: Math.round(v.dmTotal / 60), color: 'var(--s1)' },
-      { label: 'Server voice channels', value: Math.round(v.guildTotal / 60), color: 'var(--s3)' }
-    ]) + '<p class="muted" style="margin-top:14px">Figures are minutes. A session runs from joining a call or voice channel until leaving it.</p>', { cls: 'c4' });
+      { label: 'Direct and group calls', value: v.dmTotal, color: 'var(--s1)' },
+      { label: 'Server voice channels', value: v.guildTotal, color: 'var(--s3)' }
+    ], U.dur) + '<p class="muted" style="margin-top:14px">A session runs from joining a call or voice channel until leaving it. Sessions without a matching join and leave in the log are not counted.</p>', { cls: 'c4' });
     h += UI.card('Who you call the most', UI.rank(dmCalls.slice(0, 12), { empty: 'No direct or group calls in this period.' }), { cls: 'c6', sub: 'direct and group calls' });
     h += UI.card('Server voice', UI.rank((guildRank.length ? guildRank : guildCh).slice(0, 12), { empty: 'No server voice time in this period.' }), { cls: 'c6', sub: 'time in voice channels, by server' });
     h += UI.card('When you are in voice', C.hourDow(v.hourDow, { label: 'Voice time by hour and weekday', fmt: function (x) { return U.dur(x) + ' in voice'; } }), { cls: 'c12', sub: 'every hour of the week, in your local time' });

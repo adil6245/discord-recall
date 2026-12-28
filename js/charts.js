@@ -113,6 +113,7 @@
           x: { grid: { display: false }, border: { color: '#3a3d4b' }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: opts.maxTicks || 9, padding: 4 } },
           y: { beginAtZero: true, grid: { color: GRID }, border: { display: false }, ticks: yTicks(opts) }
         },
+        onHover: opts.onClick ? function (evt) { if (evt.native && evt.native.target) evt.native.target.style.cursor = 'pointer'; } : undefined,
         onClick: opts.onClick ? function (evt, els, chart) {
           const pts = chart.getElementsAtEventForMode(evt, 'index', { intersect: false }, false);
           if (pts.length) opts.onClick(pts[0].index);

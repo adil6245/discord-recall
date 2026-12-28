@@ -5,15 +5,8 @@
   const U = DR.util, UI = DR.ui, ST = DR.stats, C = DR.charts, V = DR.views, VH = DR.vh;
   const esc = U.esc;
 
-  /** first index in msgs (sorted by time) with t >= sec */
-  function lowerBound(msgs, sec) {
-    let lo = 0, hi = msgs.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (msgs[mid].t < sec) lo = mid + 1; else hi = mid;
-    }
-    return lo;
-  }
+  const lowerBound = VH.lowerBound;
+  const YEAR_S = 365 * 86400;
   function isoToLocalSec(iso, addDays) {
     const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || '');
     if (!m) return 0;
@@ -51,6 +44,33 @@
       '<div class="tabs" id="plKind">' + [['all', 'Everyone'], ['dm', 'People'], ['group', 'Groups']].map(function (k) { return '<button type="button" data-k="' + k[0] + '"' + (st.kind === k[0] ? ' class="on"' : '') + '>' + k[1] + '</button>'; }).join('') + '</div>' +
       '<select id="plSort" class="select" aria-label="Sort by">' + [['n', 'Most messages'], ['recent', 'Most recent'], ['first', 'Earliest contact'], ['voice', 'Most time in calls'], ['name', 'Name']].map(function (o) { return '<option value="' + o[0] + '"' + (st.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
       '</div><div id="plList"></div></section>';
+
+    if (year == null) {
+      // trends, measured back from the newest message in the package
+      const ref = data.S.all.last;
+      const rising = [], drifted = [];
+      rows.forEach(function (x) {
+        const m = x.ch.msgs;
+        const a = lowerBound(m, ref - 2 * YEAR_S), b = lowerBound(m, ref - YEAR_S);
+        const recent = m.length - b, prior = b - a;
+        if (recent > prior && recent >= 5) rising.push({ ch: x.ch, d: recent - prior, recent: recent, prior: prior });
+        if (x.ch.last < ref - YEAR_S && x.n >= 5) drifted.push(x);
+      });
+      rising.sort(function (p, q) { return q.d - p.d; });
+      h += '<div class="grid" style="margin-top:16px">';
+      h += UI.card('On the rise', UI.rank(rising.slice(0, 6).map(function (x) {
+        const it = VH.chItem(x.ch, x.d, 0, U.num(x.recent) + ' in the last 12 months, ' + U.num(x.prior) + ' the 12 before');
+        it.display = '+' + U.num(x.d);
+        it.color = 'var(--s6)';
+        return it;
+      }), { empty: 'Nobody you messaged more in the last 12 months than the 12 before.' }), { cls: 'c6', sub: 'who you talk to more than a year ago' });
+      h += UI.card('Drifted apart', UI.rank(drifted.slice(0, 6).map(function (x) {
+        const it = VH.chItem(x.ch, x.n, 0, 'last message ' + U.date(x.ch.last) + ' · quiet for ' + U.span(x.ch.last, ref));
+        it.color = 'var(--s7)';
+        return it;
+      }), { empty: 'Nobody: everyone you talked to a lot, you still talk to.' }), { cls: 'c6', sub: 'big conversations with nothing in over a year' });
+      h += '</div>';
+    }
 
     if (silent.length && year == null) {
       h += '<section class="card reveal" style="margin-top:16px"><div class="card-h"><h3>Friends you have never messaged</h3><span class="sub">on your friends list, but no direct messages from you in this package</span></div><div class="chips">' +
@@ -139,10 +159,13 @@
       h += UI.card('Emoji you use here', g, { cls: 'c6' });
     }
 
+    if (o.extra) h += o.extra;
     const p = VH.persona(d);
-    h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day), where: o.where }) });
-    h += UI.fact({ emoji: p.emoji, k: 'Rhythm', v: esc(p.name), s: 'peaks around ' + esc(U.hourStr(d.peakHour)) + ', mostly on ' + U.DOWS_LONG[d.peakDow] + 's' });
-    h += UI.fact({ icon: 'flame', k: 'Longest streak', v: U.plural(d.streak.len, 'day') + ' in a row', s: esc(U.dayStr(d.streak.start)) + ' → ' + esc(U.dayStr(d.streak.end)) });
+    const fc = o.lately ? 'c6' : 'c4';
+    h += UI.fact({ icon: 'trophy', k: 'Busiest day', v: esc(U.dayStr(d.busiestDay.day, true)), s: U.num(d.busiestDay.n) + ' messages', href: VH.searchHref({ from: VH.dayIso(d.busiestDay.day), to: VH.dayIso(d.busiestDay.day), where: o.where }), cls: fc });
+    h += UI.fact({ emoji: p.emoji, k: 'Rhythm', v: esc(p.name), s: 'peaks around ' + esc(U.hourStr(d.peakHour)) + ', mostly on ' + U.DOWS_LONG[d.peakDow] + 's', cls: fc });
+    h += UI.fact({ icon: 'flame', k: 'Longest streak', v: U.plural(d.streak.len, 'day') + ' in a row', s: esc(U.dayStr(d.streak.start)) + ' → ' + esc(U.dayStr(d.streak.end)), cls: fc });
+    if (o.lately) h += UI.fact({ icon: 'activity', k: 'Lately', v: esc(o.lately.v), s: esc(o.lately.s), cls: fc });
 
     if (S.firstMsg) {
       const F = S.firstMsg;
@@ -194,6 +217,7 @@
     const rel = ch.peerId ? data.relationships.find(function (x) { return x.id === ch.peerId; }) : null;
     const note = ch.peerId && typeof data.notes[ch.peerId] === 'string' ? data.notes[ch.peerId] : '';
     const nounPlural = ch.kind === 'dm' ? 'people' : ch.kind === 'group' ? 'group chats' : 'channels';
+    let callSeries = null;
 
     let h = '<a class="back" href="' + (isGuild ? '#/s/' + encodeURIComponent(ch.guildId) : '#/people') + '">' + UI.icon('back') + (isGuild ? esc(ch.guildName) : 'People') + '</a>';
     h += '<div class="dhead reveal">' + UI.avatar(info.av.name, info.av.key, 'lg' + (info.av.sq ? ' sq' : '')) + '<div><h2>' + esc(info.title) + '</h2><div class="meta">';
@@ -201,7 +225,8 @@
       if (ch.username && ch.username !== ch.name) h += '<span>@' + esc(ch.username) + '</span>';
       if (rel && rel.type === 'friend') h += '<span class="badge blue">Friend</span>';
       if (rel && rel.type === 'blocked') h += '<span class="badge">Blocked</span>';
-      if (!rel) h += '<span class="badge">Not on your friends list</span>';
+      if (ch.deleted) h += '<span class="badge">Deleted account</span>';
+      else if (!rel) h += '<span class="badge">Not on your friends list</span>';
       if (ch.peerId) h += '<span class="dim">ID ' + esc(ch.peerId) + '</span>';
     } else if (ch.kind === 'group') {
       h += '<span class="badge blue">Group chat</span>';
@@ -239,7 +264,32 @@
         const list = VH.channelsIn(data.S.years.get(y), kinds);
         return { year: y, n: ch.byYear.get(y), rank: list.findIndex(function (x) { return x.ch === ch; }) + 1 };
       });
-      h += detailBody(S, { yearRows: yearRows, rankNote: 'rank among ' + nounPlural, where: 'c:' + ch.id, multi: false });
+      let lately = null;
+      if (year == null) {
+        const ref = data.S.all.last, D90 = 90 * 86400, m = ch.msgs;
+        const b = lowerBound(m, ref - D90), a = lowerBound(m, ref - 2 * D90);
+        const recent = m.length - b, prior = b - a;
+        if (ch.last < ref - 2 * D90) lately = { v: 'Quiet for ' + U.span(ch.last, ref), s: 'nothing since ' + U.date(ch.last) };
+        else if (!prior) lately = { v: recent + (recent === 1 ? ' message' : ' messages') + ' in 90 days', s: 'after a quiet spell before that' };
+        else {
+          const chg = (recent - prior) / prior;
+          lately = { v: (chg >= 0 ? 'Up ' : 'Down ') + Math.abs(Math.round(chg * 100)) + '%', s: U.num(recent) + ' messages in the last 90 days, ' + U.num(prior) + ' in the 90 before' };
+        }
+      }
+      let extra = '';
+      if (vSessions.length) {
+        const byLen = vSessions.slice().sort(function (p, q) { return q.d - p.d; }).slice(0, 8);
+        let ct = '<table class="table"><thead><tr><th>#</th><th>Started</th><th class="r">Length</th></tr></thead><tbody>';
+        byLen.forEach(function (s2, i) { ct += '<tr><td class="dim">' + (i + 1) + '</td><td>' + esc(U.dateTime(s2.s)) + '</td><td class="r"><b>' + esc(U.dur(s2.d)) + '</b></td></tr>'; });
+        ct += '</tbody></table>';
+        const vm = new Map();
+        vSessions.forEach(function (s2) { const dt = new Date(s2.s * 1000); U.inc(vm, dt.getFullYear() * 12 + dt.getMonth(), s2.d); });
+        extra += UI.card(isGuild ? 'Hours in voice here' : 'Hours on call', '<div class="chart short" id="dtCalls"></div>', { cls: 'c6', sub: 'per month · ' + U.plural(vSessions.length, 'call') + ' between ' + esc(U.date(vSessions[0].s)) + ' and ' + esc(U.date(vSessions[vSessions.length - 1].s)) });
+        extra += UI.card('Longest calls', '<div class="tablewrap">' + ct + '</div>', { cls: 'c6', sub: 'average ' + esc(U.dur(vSecs / vSessions.length)) });
+        callSeries = VH.series(vm, year);
+        callSeries.values = callSeries.values.map(function (x) { return Math.round(x / 360) / 10; });
+      }
+      h += detailBody(S, { yearRows: yearRows, rankNote: 'rank among ' + nounPlural, where: 'c:' + ch.id, multi: false, lately: lately, extra: extra });
       h += '</div>';
     }
 
@@ -258,6 +308,9 @@
       mount: function (root) {
         bindAllTime(root);
         if (S.n) detailMount(root, S);
+        if (callSeries && root.querySelector('#dtCalls')) {
+          VH.drawSeries(root.querySelector('#dtCalls'), callSeries, year, { unit: 'hours', fmt: function (x) { return U.dec(x, 1); }, axisFmt: function (x) { return U.dec(x, 1); }, color: C.COLORS.s3, label: 'Hours on call per month' });
+        }
         const msgs = ch.msgs;
         const listEl = root.querySelector('#mbList');
         const rangeEl = root.querySelector('#mbRange');

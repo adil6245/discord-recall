@@ -26,19 +26,45 @@ If work stops part-way, read this file first: it says what is done, what is next
 ## Status
 
 - [x] 1. Project set up, Chart.js vendored, git on branch `main`
-- [x] 2. Zip/folder/demo sources, package parser, stats engine, demo generator. Verified with `node tools/dev.js smoke`
-- [ ] 3. App shell, landing page, loading flow, router, styles
-- [ ] 4. Views: overview, timeline, habits
-- [ ] 5. Views: people, person detail, servers, server detail
-- [ ] 6. Views: words and emoji, voice, activity and account
-- [ ] 7. Search and message browser
-- [ ] 8. Browser test with real zip files (deflate, ZIP64, Windows-made zip, old CSV layout)
-- [ ] 9. Final fixes, README
+- [x] 2. Zip/folder/demo sources, package parser, stats engine, demo generator
+- [x] 3. App shell, landing page, loading flow, router, styles
+- [x] 4. Views: overview, timeline, habits
+- [x] 5. Views: people, person detail, servers, server detail
+- [x] 6. Views: words and emoji, voice, activity and account
+- [x] 7. Search and message browser
+- [x] 8. Tested (see below)
+- [x] 9. README
 
-## How to verify
+Nothing is left open. Ideas that were deliberately not built: remembering the parsed data between visits
+(IndexedDB), showing custom emoji and avatars from Discord's servers (would need network requests).
+
+## What was tested
+
+Format assumptions were checked against two open-source tools that parse real packages
+(discord-data-package-explorer and dumpus-api): folder detection, `messages.json` / `messages.csv` fields,
+`channel.json` recipients and guild, index labels, quoted activity timestamps, `join_voice_channel` /
+`leave_voice_channel`, `analytics` vs `reporting` folders, the newer billing export for payments.
+It has not been run against a real personal package (none was available), only against generated ones in the real formats.
+
+| Check | Result |
+|---|---|
+| Zip made by Python (deflate), stored zip, nested `package/` folder, old CSV layout without `c` prefix | identical results to the reference |
+| Zip made by Windows PowerShell 5.1, PowerShell 7, Windows `tar` | identical |
+| ZIP64: 70,000 entries, and a 4.5 GB archive with offsets past 4 GB | identical |
+| Extracted folder (old and new layout), drag-and-dropped folder | pass |
+| Edge cases: renamed top-level folders, no account folder, missing `channel.json`, missing index labels, malformed and empty message files, odd timestamps, HTML in messages | pass, HTML shown as text |
+| Not a zip, empty zip, zip without messages | clear error on the landing page |
+| Opened from disk (`file://`) in headless Chrome 159 and Edge 159, real zip through the file input, every screen in two time scopes | no errors |
+| All 231 screen and scope combinations of the demo data (every conversation and server) | no errors, no broken values |
+| Stress: 996,000 messages, 2,500 conversations, 1,025,000 activity events | loads in about 7 s; search across everything about 0.2 s |
+| Skip button during the activity log | opens the app with the rest of the data |
+
+## How to verify again
 
 ```
 node tools/dev.js smoke
+node --experimental-websocket tools/filetest.js "C:\Program Files\Google\Chrome\Application\chrome.exe" <some-package.zip>
 ```
 
-prints a summary of the demo package (about 55,000 messages, 59 conversations, 7 servers, 405 voice sessions, 0 warnings).
+The first prints a summary of the demo package (55,611 messages, 59 conversations, 7 servers, 405 voice sessions, 0 warnings).
+The second opens `index.html` from disk in a headless browser, loads the zip and visits every screen.

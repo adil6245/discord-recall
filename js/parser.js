@@ -187,6 +187,8 @@
     const eventDirs = new Map();
     const guildDirs = [];
     let userEntry = null;
+    const userCands = [];
+    let billingEntry = null;
 
     progress('scan', 0, U.num(entries.length) + ' files');
     for (let k = 0; k < entries.length; k++) {
@@ -206,7 +208,9 @@
         else if (base === 'messages.json') { o.messages = e; o.csv = false; }
         else if (!o.messages) { o.messages = e; o.csv = true; }
       } else if (base === 'user.json') {
-        if (!userEntry || e.path.length < userEntry.path.length) userEntry = e;
+        userCands.push(e);
+      } else if (base === 'payments.json' && /(^|\/)discord_billing$/.test(dir)) {
+        billingEntry = e;
       } else if (base === 'guild.json') {
         guildDirs.push(dir);
       } else if (/^events-.*\.json$/.test(base)) {
@@ -228,6 +232,14 @@
     list.forEach(function (o) { U.inc(rootVotes, parentDir(o.dir)); });
     const messagesRoot = U.top(rootVotes, 1)[0][0];
     const indexEntry = byLower.get((messagesRoot ? messagesRoot + '/' : '') + 'index.json');
+    // The account file sits in a folder next to the messages folder. Packages can hold other,
+    // unrelated user.json files deeper inside (for example under the activity folder).
+    const pkgRoot = parentDir(messagesRoot);
+    userCands.sort(function (a, b) { return a.path.length - b.path.length; });
+    userEntry = userCands.find(function (e) {
+      const d = parentDir(e.path.toLowerCase());
+      return d !== '' && parentDir(d) === pkgRoot;
+    }) || userCands.find(function (e) { return e.path.toLowerCase().split('/').length <= pkgRoot.split('/').filter(Boolean).length + 2; }) || null;
 
     /* ---- account ---- */
     progress('account', 0, 'Reading your account');
@@ -303,14 +315,15 @@
 
     // who am I? (user.json, else the id that appears in the most DMs)
     let selfId = uj.id ? String(uj.id) : '';
-    if (!selfId) {
+    {
       const freq = new Map();
       raw.forEach(function (c) {
         const rs = recipientsOf(c.cj);
         if (rs.length === 2) rs.forEach(function (r) { U.inc(freq, r); });
       });
       const best = U.top(freq, 1)[0];
-      if (best && best[1] >= 2) selfId = best[0];
+      // no account file, or an id that never shows up in any DM: trust the recipient lists instead
+      if (best && best[1] >= 2 && (!selfId || !freq.has(selfId))) selfId = best[0];
     }
 
     function nameOf(id) {
@@ -346,12 +359,21 @@
         ch.peerId = others[0] || '';
         let nm = '';
         const m = /^direct message with (.+)$/i.exec(label);
-        if (m) nm = m[1].trim().replace(/#0{1,4}$/, '');
+        if (m) nm = m[1].trim();
+        else if (label && !/^(none|null)$/i.test(label)) {
+          // label in another language: the name is the last word when it carries a #tag, else show the label as is
+          const t2 = /(\S+#\d{1,4})\s*$/.exec(label);
+          nm = t2 ? t2[1] : label.trim();
+        }
+        nm = nm.replace(/#0{1,4}$/, '');
         if (/^unknown participant$/i.test(nm) || /^(none|null)$/i.test(nm)) nm = '';
-        const known = ch.peerId ? names.get(ch.peerId) : null;
+        // a deleted account has no id: Discord writes a placeholder such as "Deleted User" instead
+        const realId = /^\d+$/.test(ch.peerId);
+        const known = realId ? names.get(ch.peerId) : null;
         ch.username = (known && known.username) || nm || '';
-        ch.name = (known && known.display) || nm || (ch.peerId ? 'Unknown user …' + ch.peerId.slice(-4) : 'Unknown user');
-        if (ch.peerId && !known && nm) names.set(ch.peerId, { display: nm, username: nm });
+        ch.name = (known && known.display) || nm || (realId ? 'Unknown user …' + ch.peerId.slice(-4) : (ch.peerId || 'Unknown user'));
+        if (realId && !known && nm) names.set(ch.peerId, { display: nm, username: nm });
+        if (!realId) { ch.deleted = !!ch.peerId; ch.peerId = ''; }
       } else if (kind === 'group') {
         const others = recips.filter(function (r) { return r !== selfId; });
         ch.members = others;
@@ -415,8 +437,17 @@
 
     /* ---- account extras ---- */
     const payments = [];
-    (Array.isArray(uj.payments) ? uj.payments : []).forEach(function (p) {
+    let payRecords = Array.isArray(uj.payments) ? uj.payments : [];
+    if (billingEntry) {
+      // recent packages keep payments in a separate billing export
+      const bj = await readJson(billingEntry, warnings);
+      const recs = bj && (Array.isArray(bj.records) ? bj.records : Array.isArray(bj) ? bj : null);
+      if (recs && recs.length) payRecords = recs;
+    }
+    payRecords.forEach(function (p) {
       if (!p || typeof p.amount !== 'number') return;
+      if (p.status != null && p.status !== 1 && p.status !== 5 && String(p.status).toUpperCase() !== 'SUCCESSFUL') return; // failed, refunded or pending
+      if (String(p.currency || '').toLowerCase() === 'discord_orb') return; // virtual currency, not money
       payments.push({
         t: U.parseTs(p.created_at), amount: (p.amount - (typeof p.amount_refunded === 'number' ? p.amount_refunded : 0)) / 100,
         currency: String(p.currency || '').toUpperCase(), desc: String(p.description || 'Payment')
@@ -460,7 +491,9 @@
   function pickEventFiles(eventDirs) {
     if (!eventDirs.size) return [];
     let chosen = null;
+    // "analytics" is the full log; many packages only have "reporting", which carries the same kinds of event
     eventDirs.forEach(function (arr, dir) { if (baseName(dir) === 'analytics') chosen = arr; });
+    if (!chosen) eventDirs.forEach(function (arr, dir) { if (baseName(dir) === 'reporting') chosen = arr; });
     if (!chosen) {
       let best = -1;
       eventDirs.forEach(function (arr) {
@@ -475,6 +508,9 @@
   /* ------------------------------------------------------------- activity */
   const RE_TYPE = /"event_type":\s*"([^"]+)"/;
   const RE_TS = /"timestamp":\s*"(?:\\")?([^"\\]+)/;
+  const RE_TS_CLIENT = /"client_track_timestamp":\s*"(?:\\")?([^"\\]+)/;
+  const RE_TS_NUM = /"timestamp":\s*(\d{10,13})\b/;
+  const RE_TS_ALT = /"(?:client_send_timestamp|client_track_timestamp|day_pt)":\s*"(?:\\")?([^"\\]+)/;
   const RE_OS = /"os":\s*"([^"]+)"/;
   const RE_CITY = /"city":\s*"([^"]+)"/;
   const RE_CC = /"country_code":\s*"([^"]+)"/;
@@ -511,8 +547,13 @@
       const type = m[1];
       A.lines++;
       U.inc(A.counts, type);
-      const tm = RE_TS.exec(s);
-      const t = tm ? U.parseTs(tm[1]) : 0;
+      let tm = RE_TS.exec(s);
+      let t = tm ? U.parseTs(tm[1]) : 0;
+      if (!t) {
+        tm = RE_TS_NUM.exec(s);
+        if (tm) t = U.parseTs(+tm[1]);
+        else { tm = RE_TS_ALT.exec(s); if (tm) t = U.parseTs(tm[1]); }
+      }
       if (t) {
         const d = new Date(t * 1000);
         const y = d.getFullYear();
@@ -531,9 +572,12 @@
         U.inc(A.places, decodeJsonStr(cm[1]) + (cc ? ', ' + cc[1] : ''));
       }
       if (type === 'join_voice_channel' || type === 'leave_voice_channel') {
-        if (t) {
+        // the moment the app recorded the event is closer to the truth than when Discord received it
+        const ct = RE_TS_CLIENT.exec(s);
+        const vt = (ct && U.parseTs(ct[1])) || t;
+        if (vt) {
           const c = RE_CH.exec(s), g = RE_G.exec(s), du = RE_DUR.exec(s);
-          vev.push({ t: t, j: type === 'join_voice_channel', ch: c ? c[1] : '', g: g ? g[1] : '', d: du ? +du[1] : 0 });
+          vev.push({ t: vt, j: type === 'join_voice_channel', ch: c ? c[1] : '', g: g ? g[1] : '', d: du ? +du[1] : 0 });
         }
       } else if (type === 'add_reaction') {
         const em = RE_EMOJI.exec(s);
@@ -589,10 +633,18 @@
     const ratios = [];
     const MAX = 86400;
     for (let k = 0; k < vev.length; k++) {
-      const e = vev[k];
+      let e = vev[k];
       const key = e.ch || '?';
       if (e.j) { open.set(key, e); continue; }
-      const o = open.get(key);
+      let o = open.get(key);
+      if (!o && !e.ch && open.size) {
+        // a leave event that does not say which channel: close the most recent open session
+        let lastKey = null;
+        open.forEach(function (v, k2) { if (lastKey === null || v.t >= open.get(lastKey).t) lastKey = k2; });
+        o = open.get(lastKey);
+        open.delete(lastKey);
+        e = { t: e.t, j: false, ch: o.ch, g: e.g || o.g, d: e.d };
+      }
       if (o) {
         open.delete(key);
         const d = e.t - o.t;
